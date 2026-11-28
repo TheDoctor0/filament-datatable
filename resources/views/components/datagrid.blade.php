@@ -12,7 +12,7 @@
     x-load
     x-load-src="{{ \Filament\Support\Facades\FilamentAsset::getAlpineComponentSrc('datagrid', \TheDoctor0\FilamentDatatable\DatatableServiceProvider::PACKAGE) }}"
     x-data="datagrid(@js($config))"
-    x-on:rg-export.window="exportFile($event.detail.format, !!$event.detail.selected)"
+    x-on:rg-export.window="exportFile($event.detail.format, !!$event.detail.selected, $event.detail)"
     x-on:rg-refresh.window="reload()"
     x-on:rg-clear-selection.window="clearSelection()"
     class="rg fi-ta"

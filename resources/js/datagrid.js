@@ -149,6 +149,19 @@ export function isEmptyFilterValue(value) {
 }
 
 /**
+ * Current column filters with export overrides applied: a non-empty override replaces the column's filter,
+ * an empty one (null, '', [], {od:'', do:''}) clears it.
+ */
+export function mergeFilters(current, overrides) {
+    const merged = { ...(current || {}) };
+    for (const key in overrides || {}) {
+        if (isEmptyFilterValue(overrides[key])) delete merged[key];
+        else merged[key] = overrides[key];
+    }
+    return merged;
+}
+
+/**
  * Does a row pass a single column filter? `kind` is the column's declared filter type.
  * Values shapes: select → array; num → {min?, max?, in?: [...]}; datetime/date → {od,do}; text → string.
  * A num filter ANDs its picked values (`in`) with its range; an empty cell never satisfies either.
@@ -1852,10 +1865,15 @@ export default function datagrid(config) {
         /**
          * Export the visible columns of the current view. `selectedOnly` narrows it to the checked
          * rows (kept in view order); "select all" in server mode still exports the whole filtered set.
+         * `options.columns: 'all'` exports every column (hidden ones too, in column order); in server mode
+         * `options.filters` overrides column filters for this export only (e.g. a date range).
          */
-        exportFile(extension, selectedOnly = false) {
+        exportFile(extension, selectedOnly = false, options = {}) {
             const withLabels = !!this.config.exportLabels;
-            const columns = this.visibleColumns.map((column) => ({
+            const exported = options.columns === 'all'
+                ? this.columnOrder.map((key) => this.columnsByKey[key]).filter(Boolean)
+                : this.visibleColumns;
+            const columns = exported.map((column) => ({
                 key: column.k,
                 label: column.t,
                 ...(withLabels && column.valueLabels ? { valueLabels: column.valueLabels } : {}),
@@ -1868,7 +1886,7 @@ export default function datagrid(config) {
                 body = { ids: viewIds ? viewIds.filter((id) => chosen.has(id)) : [...this.selectedIds], columns };
             } else if (this.config.server) {
                 // Server mode: no client-side id list — the backend re-runs the filtered query.
-                body = { server: 1, columns, search: this.searchQuery, filters: this.columnFilters, sort: this.sort };
+                body = { server: 1, columns, search: this.searchQuery, filters: mergeFilters(this.columnFilters, options.filters), sort: this.sort };
             } else {
                 body = { ids: this.source.viewIds(), columns };
             }

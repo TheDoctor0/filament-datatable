@@ -127,7 +127,9 @@ In **client mode** (the default) `dataUrl` is fetched once with `GET` and must r
 row objects. Every row needs a unique `id` field (used for selection, row actions and export).
 
 The grid also listens for two `window` events: dispatch `rg-export` with `detail.format` (`csv` /
-`xlsx`, plus `detail.selected: true` to export only the checked rows) to trigger an export, and
+`xlsx`, plus `detail.selected: true` to export only the checked rows, `detail.columns: 'all'` to export every
+column including hidden ones, and in server mode `detail.filters` to override column filters for this export
+only, e.g. `{data_dok: {od: '2026-01-01', do: '2026-03-31'}}`; an empty value clears that filter) to trigger an export, and
 `rg-refresh` to reload the data. A failed export (e.g. an expired session, 419) shows a Filament
 notification instead of downloading the error page.
 
