@@ -89,6 +89,20 @@
     .rg-edit .fi-ta-text-input{padding:0;display:flex;align-items:center;height:41px;min-width:0;} /* row 42 = 41 + 1px border */
     .rg-edit .fi-input-wrp{min-height:0!important;height:30px!important;width:100%;max-width:100%;}
     .rg-edit .fi-input{width:100%;min-width:0;height:30px!important;padding:2px 8px;font-size:13px;line-height:1.2;}
+    /* Select-edit cells: the normal cell rendering plus a chevron; the options open in .rg-epop. */
+    .rg-edit-sel{padding:0 6px;}
+    .rg-esel{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-width:0;border:1px solid transparent;border-radius:7px;
+        background:transparent;color:inherit;font:inherit;padding:3px 4px 3px 6px;cursor:pointer;text-align:left;}
+    .rg-esel > span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;}
+    .rg-esel:hover,.rg-esel[aria-expanded=true]{border-color:var(--rg-line);background:var(--rg-hover);}
+    .rg-esel:focus-visible{outline:2px solid var(--rg-primary);outline-offset:0;}
+    .rg-esel-chev{flex:none;color:var(--rg-muted);}
+    .rg-epop{position:fixed;overflow:auto;padding:4px;min-width:120px;}
+    .rg-cols,.rg-fpop,.rg-epop{box-sizing:border-box;} /* the computed max-height includes padding and border */
+    .rg-eopt{display:flex;align-items:center;width:100%;border:0;background:transparent;color:var(--rg-fg);text-align:left;
+        padding:5px 6px;border-radius:6px;cursor:pointer;font:inherit;}
+    .rg-eopt:hover,.rg-eopt.on{background:var(--rg-hover);}
+    .rg-eopt.on{box-shadow:inset 2px 0 0 var(--rg-primary);}
     .rg-bold{font-weight:700;}
     .rg-badge{display:inline-block;padding:2px 8px;border-radius:8px;font-size:11.5px;font-weight:600;
         background:var(--rg-hover);border:1px solid var(--rg-line);white-space:nowrap;}
@@ -151,7 +165,8 @@
     /* popover / dropdown — funnel filter styled like Filament */
     .ls-pop{position:absolute;z-index:50;background:var(--rg-bg);border:1px solid var(--rg-line);border-radius:10px;
         box-shadow:0 12px 32px rgba(0,0,0,.18);padding:10px;min-width:200px;color:var(--rg-fg);font-size:13px;}
-    .rg-cols{position:absolute;top:40px;right:0;max-height:380px;overflow:auto;min-width:230px;}
+    /* Fixed under its button (placeColumnMenu sets top/right/max-height) so the card never clips it. */
+    .rg-cols{position:fixed;max-height:380px;overflow:auto;min-width:230px;}
     .rg-cols-head{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 8px;
         font-weight:600;border-bottom:1px solid var(--rg-line);margin-bottom:6px;}
     .rg-reset{border:none;background:transparent;color:var(--rg-neg);font-weight:600;font-size:12.5px;cursor:pointer;padding:0;}
@@ -160,7 +175,7 @@
     .rg-colrow.rg-dragging{opacity:.5;}
     .rg-drag-off{visibility:hidden;width:15px;}
     .rg-drag{color:var(--rg-muted);cursor:grab;display:inline-flex;}
-    .rg-fpop{position:fixed;}
+    .rg-fpop{position:fixed;overflow:auto;}
     .ls-pop input[type=text],.ls-pop input[type=date],.ls-pop input[type=number],.ls-pop input[type=datetime-local]{width:100%;box-sizing:border-box;border:1px solid var(--rg-line);
         border-radius:7px;padding:6px 8px;font-size:13px;margin-bottom:6px;background:var(--rg-bg);color:var(--rg-fg);}
     .ls-opts{max-height:240px;overflow:auto;margin:4px 0;}

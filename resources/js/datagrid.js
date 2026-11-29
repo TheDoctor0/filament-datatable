@@ -733,7 +733,72 @@ export function serializeGridState(params, { searchQuery, columnFilters, sort },
 }
 
 /* ------------------------------------------------------------------ *
- * Icons                                                               *
+ * Remembered grid state (localStorage) and default filters            *
+ * ------------------------------------------------------------------ */
+
+/**
+ * localStorage key of a grid's remembered search / filters / sort, derived from its layout key:
+ * `rg-cols-orders` → `rg-state-orders`, any other key → `<key>-state`. No storageKey → null (not remembered).
+ */
+export function stateStorageKey(storageKey) {
+    if (!storageKey) return null;
+    return storageKey.startsWith('rg-cols-') ? 'rg-state-' + storageKey.slice('rg-cols-'.length) : storageKey + '-state';
+}
+
+/** Config `defaultFilters` validated like URL filters: unknown columns and wrongly shaped values are dropped. */
+export function cleanDefaultFilters(defaultFilters, columnsByKey) {
+    const clean = {};
+    for (const key in defaultFilters || {}) {
+        const column = columnsByKey[key];
+        if (!column || !column.filter) continue;
+        const value = cleanFilterValue(column.filter, defaultFilters[key]);
+        if (value != null) clean[key] = value;
+    }
+    return clean;
+}
+
+/**
+ * Which state a grid starts with: the URL when it carries any grid param, else the remembered state
+ * (even an empty one — a removed default filter stays removed), else the default filters.
+ * `urlState` / `savedState` are parseGridState results; `savedState` is null when nothing is saved.
+ */
+export function initialGridState(urlState, savedState, defaultFilters) {
+    if (urlState && Object.keys(urlState).length > 0) return { from: 'url', state: urlState };
+    if (savedState) return { from: 'saved', state: savedState };
+    if (defaultFilters && Object.keys(defaultFilters).length > 0) return { from: 'defaults', state: { columnFilters: defaultFilters } };
+    return { from: 'none', state: {} };
+}
+
+/* ------------------------------------------------------------------ *
+ * Popovers and select cell editing                                    *
+ * ------------------------------------------------------------------ */
+
+export const POPOVER_GAP = 4;         // px between the anchor and the popover
+export const POPOVER_MARGIN = 8;      // px kept free at the bottom of the viewport
+export const POPOVER_MIN_HEIGHT = 160; // never squeeze a popover below this; it overflows instead
+
+/** Max height of a popover opened under an anchor: the space left to the bottom of the viewport. */
+export function popoverMaxHeight(anchorBottom, viewportHeight, preferredMax = Infinity) {
+    const space = Math.floor(viewportHeight - anchorBottom - POPOVER_GAP - POPOVER_MARGIN);
+    return Math.max(POPOVER_MIN_HEIGHT, Math.min(preferredMax, space));
+}
+
+/** A select-edit column's `editOptions` as `[{value: string, label: string}]` (values are sent to saveCell as is). */
+export function editOptionsFor(column) {
+    return (column.editOptions || []).map((option) => ({
+        value: String(option.value),
+        label: String(option.label ?? option.value),
+    }));
+}
+
+/** Does a raw cell value match an edit option? Booleans compare as '1' / '0'. */
+export function isCurrentEditOption(raw, option) {
+    const value = raw === true ? '1' : raw === false ? '0' : String(raw ?? '');
+    return value === option.value;
+}
+
+/* ------------------------------------------------------------------ *
+ * Icons                                                              *
  * ------------------------------------------------------------------ */
 
 const PIN_ICON =
@@ -831,11 +896,13 @@ export default function datagrid(config) {
 
         // ---- popovers / dropdowns ----
         columnMenuOpen: false,
+        columnMenuStyle: '',      // fixed position + max-height of the column picker, set when it opens
         columnSearch: '',
         draggingFrom: null,
         filterColumn: null,
         filterOptionSearch: '',
         filterStyle: '',
+        editMenu: null,           // open select-edit dropdown: {key, options, style, target: {row, column}}
 
         // ---- misc config-derived ----
         rowActions: config.rowActions || null,
@@ -855,7 +922,10 @@ export default function datagrid(config) {
         tree: config.tree || null,   // {column, childrenUrl, indent?}
         treeRevision: 0,          // bumped on expand/collapse so tree-dependent bindings re-evaluate
         rowsRevision: 0,          // bumped when the (non-reactive) source's rows change: new view, block arrived
+        cellsRevision: 0,         // bumped when a select edit changes a row in place (same row object in its slot)
         urlPrefix: config.urlState ? ((config.urlState && config.urlState.prefix) || '') : null,
+        // localStorage key of the remembered search / filters / sort; null = not remembered.
+        stateKey: config.rememberState === false ? null : stateStorageKey(config.storageKey),
 
         openRow(row) {
             if (row && this.rowUrl) window.location.href = this.rowUrl.replace(':id', row.id);
@@ -866,8 +936,7 @@ export default function datagrid(config) {
         async init() {
             this.hydrated = true;
             this.restoreColumnLayout();
-            this.restoreSharedSearch();
-            this.restoreUrlState();
+            this.restoreGridState();
             this.fitHeight();
             this.watchHeight();
             this.recomputePoolSize();
@@ -903,6 +972,12 @@ export default function datagrid(config) {
         attachScrollListener() {
             const scroller = this.$refs.scroller;
             if (scroller) scroller.addEventListener('scroll', () => this.onScroll(), { passive: true });
+            // Fixed popovers follow the page: the column picker stays under its button, a cell dropdown closes.
+            window.addEventListener('scroll', (event) => {
+                if (this.columnMenuOpen) this.placeColumnMenu();
+                const insideMenu = this.$refs.editPopover && this.$refs.editPopover.contains(event.target);
+                if (this.editMenu && event.target !== this.$refs.scroller && !insideMenu) this.editMenu = null;
+            }, { passive: true, capture: true });
             // Viewport width decides whether pinning is active and how many columns are in view.
             let frame = 0;
             window.addEventListener('resize', () => {
@@ -913,6 +988,7 @@ export default function datagrid(config) {
                     this.recomputePoolSize();
                     this.recomputeColumnWindow();
                     this.recomputePadding();
+                    if (this.columnMenuOpen) this.placeColumnMenu();
                 });
             }, { passive: true });
         },
@@ -925,8 +1001,8 @@ export default function datagrid(config) {
          * unifies both, so the window/summary refresh once the (possibly remote) view lands.
          */
         applyView() {
-            this.persistSharedSearch();
             this.persistUrlState();
+            this.persistSavedState();
             this.treeRevision++;
             Promise.resolve(this.source.setView({
                 searchQuery: this.searchQuery,
@@ -1026,6 +1102,7 @@ export default function datagrid(config) {
         onScroll() {
             const scroller = this.$refs.scroller;
             if (!scroller) return;
+            if (this.editMenu) this.editMenu = null; // its cell scrolled away from under it
             // Clamp so the pool never runs past the end (keeps a full pool of real rows at the bottom).
             const maxFirst = Math.max(0, this.source.total() - this.poolSize);
             const nextRow = Math.min(maxFirst, Math.max(0, Math.floor(scroller.scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS));
@@ -1045,24 +1122,34 @@ export default function datagrid(config) {
 
         onSearchInput() { this.applyView(); },
 
-        restoreSharedSearch() {
-            try {
-                const saved = localStorage.getItem('ls-search');
-                if (saved) this.searchQuery = saved;
-            } catch (error) { /* storage unavailable */ }
-        },
-        persistSharedSearch() {
-            try { localStorage.setItem('ls-search', this.searchQuery || ''); } catch (error) { /* */ }
-        },
+        /* ------------------------- URL / remembered state ------------------------- */
 
-        /* ------------------------- URL state ------------------------- */
-
-        restoreUrlState() {
-            if (this.urlPrefix === null) return;
-            const state = parseGridState(window.location.search, this.columnsByKey, this.urlPrefix);
+        /** Start from the URL state, else the remembered state, else `defaultFilters` (see initialGridState). */
+        restoreGridState() {
+            const urlState = this.urlPrefix === null ? {} : parseGridState(window.location.search, this.columnsByKey, this.urlPrefix);
+            let savedState = null;
+            if (this.stateKey) {
+                try {
+                    const saved = localStorage.getItem(this.stateKey);
+                    if (saved !== null) savedState = parseGridState(saved, this.columnsByKey);
+                } catch (error) { /* storage unavailable */ }
+            }
+            const { state } = initialGridState(urlState, savedState, cleanDefaultFilters(this.config.defaultFilters, this.columnsByKey));
             if (state.searchQuery !== undefined) this.searchQuery = state.searchQuery;
             if (state.sort) this.sort = state.sort;
             if (state.columnFilters) this.columnFilters = state.columnFilters;
+        },
+        /** Remember search, filters and sort for this grid (an empty state too, so removed defaults stay removed). */
+        persistSavedState() {
+            if (!this.stateKey) return;
+            try {
+                const params = serializeGridState(new URLSearchParams(), {
+                    searchQuery: this.searchQuery,
+                    columnFilters: this.columnFilters,
+                    sort: this.sort,
+                }, this.config.sort || null);
+                localStorage.setItem(this.stateKey, params.toString());
+            } catch (error) { /* storage unavailable */ }
         },
         persistUrlState() {
             if (this.urlPrefix === null) return;
@@ -1216,7 +1303,7 @@ export default function datagrid(config) {
             if (column.type === 'datetime') return 150;
             if (column.type === 'date') return 110;
             if (column.badge) return 120;
-            if (column.edit) return 180;
+            if (column.edit && column.editType !== 'select') return 180;
             return 150;
         },
 
@@ -1262,6 +1349,7 @@ export default function datagrid(config) {
             const COMPACT_LABEL = 56;       // compactHeaders: minimum visible label width
             const TREE_TOGGLE = 26;         // chevron + gap in front of a tree cell
             const TAG_PADDING = 28;         // badge padding + border + gap after the text
+            const SELECT_CHEVRON = 22;      // dropdown chevron + gap of a select-edit cell
             const step = Math.max(1, Math.floor(rows.length / 2000)); // sample big datasets
             const tree = this.isTreeColumn(column);
 
@@ -1271,7 +1359,7 @@ export default function datagrid(config) {
             for (let i = 0; i < rows.length; i += step) {
                 const row = rows[i];
                 if (!row) continue;
-                const text = column.edit && this.canEdit(column, row)
+                const text = this.textEditable(column, row)
                     ? String(row[column.k] ?? column.placeholder ?? '')
                     : this.computeCell(row, column).text;
                 const tag = this.cellTag(column, row);
@@ -1284,7 +1372,7 @@ export default function datagrid(config) {
                     + (tag ? ctx.measureText(tag.text).width + TAG_PADDING : 0);
                 if (width > cellWidth) cellWidth = width;
             }
-            cellWidth += CELL_PADDING + (column.badge ? 20 : 0);
+            cellWidth += CELL_PADDING + (column.badge ? 20 : 0) + (column.editType === 'select' ? SELECT_CHEVRON : 0);
 
             ctx.font = headerFont;
             // compactHeaders: the column is sized by its content, not by a long header — the
@@ -1294,7 +1382,7 @@ export default function datagrid(config) {
                 + (column.filter ? FUNNEL_ICON : 0);
             const fit = Math.ceil(Math.max(cellWidth, headerWidth));
             if (exact) return clampColumnWidth(fit);
-            const min = column.minWidth || (column.edit ? 180 : 72);
+            const min = column.minWidth || (column.edit && column.editType !== 'select' ? 180 : 72);
             const max = column.maxWidth || 460;
             return Math.round(Math.min(max, Math.max(min, fit)));
         },
@@ -1382,6 +1470,22 @@ export default function datagrid(config) {
         toggleStickyActions() {
             this.stickyActions = !this.stickyActions;
             this.onColumnsChanged();
+        },
+        /**
+         * The column picker is fixed-positioned under its button (so the card never clips it) and
+         * never taller than the space left to the bottom of the viewport; it scrolls inside.
+         */
+        toggleColumnMenu() {
+            this.columnMenuOpen = !this.columnMenuOpen;
+            if (this.columnMenuOpen) this.placeColumnMenu();
+        },
+        placeColumnMenu() {
+            const button = this.$refs.columnsButton;
+            if (!button) return;
+            const rect = button.getBoundingClientRect();
+            const right = Math.max(8, Math.round(window.innerWidth - rect.right));
+            this.columnMenuStyle = `top:${Math.round(rect.bottom + POPOVER_GAP)}px;right:${right}px;`
+                + `max-height:${popoverMaxHeight(rect.bottom, window.innerHeight, 440)}px`;
         },
         /** Column picker search (#columns with long lists). */
         columnMatchesSearch(column) {
@@ -1550,7 +1654,7 @@ export default function datagrid(config) {
             const current = this.columnFilters[column.k];
             this.filterDraft = { [column.k]: current == null ? null : JSON.parse(JSON.stringify(current)) };
             const left = Math.min(Math.max(8, rect.left - 40), Math.max(8, window.innerWidth - 280));
-            this.filterStyle = `top:${rect.bottom + 4}px;left:${left}px`;
+            this.filterStyle = `top:${rect.bottom + POPOVER_GAP}px;left:${left}px;max-height:${popoverMaxHeight(rect.bottom, window.innerHeight)}px`;
             if (this.config.server && (column.filter === 'select' || column.filter === 'num')) this.fetchServerOptions(column.k);
         },
         /** Num filters offer a pick-list of the column's values next to the range, unless turned off. */
@@ -1755,6 +1859,7 @@ export default function datagrid(config) {
 
         /** Returns cached { text, cls, title } for a cell — computed once per row+column. */
         cellView(row, column) {
+            this.cellsRevision;
             if (!row) return EMPTY_CELL;
             const cache = row._cells || (row._cells = {});
             return cache[column.k] || (cache[column.k] = this.computeCell(row, column));
@@ -1783,7 +1888,8 @@ export default function datagrid(config) {
                 column.align === 'end' && 'rg-end',
                 column.mono && 'rg-mono',
                 column.bold && 'rg-bold',
-                this.canEdit(column, row) && 'rg-edit',
+                this.textEditable(column, row) && 'rg-edit',
+                this.selectEditable(column, row) && 'rg-edit-sel',
                 this.isTreeColumn(column) && 'rg-tree-cell',
             ].filter(Boolean).join(' ');
         },
@@ -1792,18 +1898,64 @@ export default function datagrid(config) {
             if (typeof column.edit === 'string') return !!row && !!row[column.edit];
             return !!column.edit;
         },
+        /** Editable as a text input (the default `editType`). */
+        textEditable(column, row) { return column.editType !== 'select' && this.canEdit(column, row); },
+        /** Editable through a dropdown of `editOptions` (`editType: 'select'`); the cell keeps its normal rendering. */
+        selectEditable(column, row) { return column.editType === 'select' && this.canEdit(column, row); },
 
         /* ------------------------- editable cells ------------------------- */
 
         saveCell(row, key, value) {
             row[key] = value;                     // optimistic
             row._cells = {};                      // invalidate cached display for this row
-            if (!this.$wire || !this.$wire.saveCell) return;
-            this.$wire.saveCell(row.id, key, value).then((changes) => {
+            if (!this.$wire || !this.$wire.saveCell) return Promise.resolve();
+            return this.$wire.saveCell(row.id, key, value).then((changes) => {
                 if (!changes) return;
                 Object.assign(row, changes);
                 row._cells = {};
             });
+        },
+
+        /** Open (or close, on the same cell) the dropdown of a select-edit cell under it. */
+        openEditMenu(row, column, event) {
+            if (!row) return;
+            if (this.editMenuOpenFor(row, column)) { this.editMenu = null; return; }
+            const rect = event.currentTarget.getBoundingClientRect();
+            const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - 200));
+            this.editMenu = {
+                key: column.k,
+                options: editOptionsFor(column),
+                style: `top:${rect.bottom + POPOVER_GAP}px;left:${left}px;min-width:${Math.max(120, Math.round(rect.width))}px;`
+                    + `max-height:${popoverMaxHeight(rect.bottom, window.innerHeight)}px`,
+                // The row is the source's plain object; keep it out of Alpine's reactivity.
+                target: markNonReactive({ row: plain(row), column: this.columnsByKey[column.k] || column }),
+            };
+        },
+        /** Is the select-edit dropdown open for this cell? */
+        editMenuOpenFor(row, column) {
+            const target = this.editMenu && this.editMenu.target;
+            return !!target && !!row && target.row === plain(row) && target.column.k === column.k;
+        },
+        /** An option rendered like the column renders that value (badge colour), with the option's label. */
+        editOptionView(option) {
+            const column = this.editMenu && this.editMenu.target.column;
+            if (!column) return EMPTY_CELL;
+            return { ...this.computeCell({ [column.k]: option.value }, column), text: option.label };
+        },
+        editOptionIsCurrent(option) {
+            const target = this.editMenu && this.editMenu.target;
+            return !!target && isCurrentEditOption(target.row[target.column.k], option);
+        },
+        /** Save the picked option's value through saveCell, like a text edit. */
+        chooseEditOption(option) {
+            const target = this.editMenu && this.editMenu.target;
+            this.editMenu = null;
+            if (!target) return Promise.resolve();
+            const { row, column } = target;
+            if (isCurrentEditOption(row[column.k], option)) return Promise.resolve();
+            const saved = this.saveCell(row, column.k, option.value);
+            this.cellsRevision++;
+            return saved.then(() => { this.cellsRevision++; });
         },
 
         /* ------------------------- row actions ------------------------- */

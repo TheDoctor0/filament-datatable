@@ -28,7 +28,8 @@ the grid as plain row fields — see [Derived row fields](#derived-row-fields).
 - **Client or server row source** — the same grid API (`rowAt`/`total`/`setView`) backs an in-browser
   source and a DataTables-style server source, selected by config.
 - **Column picker** — search, show/hide, pin, drag to reorder, reset to defaults; the layout (visibility,
-  order, pins, widths, quick filters) is persisted in `localStorage`.
+  order, pins, widths, quick filters) is persisted in `localStorage`. The picker and the filter popovers are
+  never clipped by the card: they end at the bottom of the viewport and scroll inside, also in low grids.
 - **Per-column filters** — text (contains), number range plus a pick-list of values, date range, datetime range
   and multi-select. Filters apply on "Apply"; active ones show as a badge or as removable chips.
 - **Quick-filter bar** — chosen filters one click away above the grid; any filterable column can be added.
@@ -41,7 +42,7 @@ the grid as plain row fields — see [Derived row fields](#derived-row-fields).
 - **Auto-fit column widths** — the widest rendered value per column is measured against the real cell
   font (canvas, off-DOM) for a stable width that never jumps on scroll — the whole dataset in client mode,
   the first loaded block in server mode; overridable per column.
-- **Inline-edit cells** — editable text inputs that save through a Livewire method on the host page.
+- **Inline-edit cells** — editable text inputs or option dropdowns that save through a Livewire method on the host page.
 - **Row actions** — per-row links (with an optional `:id` template and new-tab) or buttons that mount a
   Filament action, each optionally gated by a boolean row field.
 - **Row highlight** — a row field that, when truthy, adds a highlight class to the row.
@@ -52,6 +53,8 @@ the grid as plain row fields — see [Derived row fields](#derived-row-fields).
   "Collapse all" toolbar button.
 - **URL state** — search, column filters and sort mirrored in the query string, so a filtered view can
   be bookmarked or shared.
+- **Remembered state and default filters** — each grid remembers its search, filters and sort in
+  `localStorage` and restores them on the next visit; `defaultFilters` set the first view.
 - **Localised** — UI strings ship in English and Polish (`filament-datatable::datagrid.*`) and follow the
   app locale; number formatting uses the `locale` config option.
 - **CSV / XLSX export** — the visible columns are streamed by the backend; CSV is UTF-8 with a BOM and a
@@ -157,7 +160,9 @@ notification instead of downloading the error page.
 | `rowHighlight`       | `{field, class?}` | When `row[field]` is truthy the row gets `class` (defaults to `rg-alert`, a red tint). |
 | `summary`            | array             | Summary bar items (see below). Omit or leave empty to hide the bar. |
 | `actionsColumnWidth` | number            | Width (px) of the actions column. Defaults to the widest set of buttons on the loaded rows. |
-| `storageKey`         | string            | `localStorage` key for the persisted column layout. Defaults to `rg-cols`. |
+| `storageKey`         | string            | `localStorage` key for the persisted column layout. Defaults to `rg-cols`. Also names the remembered state (see below). |
+| `rememberState`      | bool              | With a `storageKey`, remember the grid's search, column filters and sort in `localStorage` and restore them on load. Defaults to `true`; `false` turns it off. |
+| `defaultFilters`     | `{key: value}`    | Column filters the grid starts with when there is neither URL state nor remembered state, in the `columnFilters` shape, e.g. `['aktywny' => ['1']]` for a `select` filter. They show as ordinary active filters and can be removed (with `rememberState` the removal is remembered). |
 | `tree`               | `{column, childrenUrl, indent?}` | Tree mode (see below). `column` is the key of the column that gets the expand chevron and indent; `indent` is px per level (default `18`). Disables selection. |
 | `urlState`           | `true` \| `{prefix}` | Mirror search (`q`), sort (`sort=key:dir`) and column filters (`f`, JSON) in the query string. `prefix` namespaces the params when a page has several grids. |
 | `frozen`             | `string[]`        | Column keys pinned to the left by default. Pinned columns stay visible (sticky) while scrolling sideways; users pin/unpin any column in the column picker. Persisted with the layout. |
@@ -184,6 +189,8 @@ notification instead of downloading the error page.
 | `valueList`   | bool              | `num` filter only: `false` hides the value pick-list for this column. |
 | `valueLabels` | `{raw: label}`    | Display label per raw value — applied to the cell text and to `select` filter options. Filtering still matches the raw value. |
 | `edit`        | bool \| string   | Render the cell as an editable text input. A string is a row field name: the cell is editable only in rows where that field is truthy (plain text elsewhere). |
+| `editType`    | string            | `text` (default) or `select`: the cell keeps its normal rendering (`badge`, `valueLabels`, `badgeColors`) and a click opens a dropdown of `editOptions`. |
+| `editOptions` | `[{value, label}]` | `select` edit only: the options, e.g. `[['value' => '1', 'label' => 'Tak'], ['value' => '0', 'label' => 'Nie']]`. The picked `value` (as a string) is sent to `saveCell`. |
 | `placeholder` | string            | Placeholder of the inline-edit input. |
 | `badge`       | bool              | Render the value as a badge. |
 | `badgeColors` | `{raw: color}`    | Per-value badge colour map, keyed by the raw value. |
@@ -197,7 +204,7 @@ notification instead of downloading the error page.
 | `tag`         | string            | Row field shown as a small badge after the cell text (e.g. a document type). |
 | `tagColors`   | `{value: color}`  | Badge colour per `tag` value (`info` by default, like `badge`). |
 | `width`       | number            | Explicit column width (px); disables auto-fit for this column. |
-| `minWidth`    | number            | Lower clamp for the auto-fit width. Defaults to `72` (`180` for editable columns). |
+| `minWidth`    | number            | Lower clamp for the auto-fit width. Defaults to `72` (`180` for text-edit columns). |
 | `maxWidth`    | number            | Upper clamp for the auto-fit width. Defaults to `460`. |
 
 Badge colours: `info`, `success`, `warning`, `danger`, `gray`, `primary`, `purple`, `teal`, `pink`,
@@ -240,6 +247,21 @@ public function saveCell(int|string $id, string $key, mixed $value): array
     return $model->only([$key]); // returned fields are merged back into the grid row
 }
 ```
+
+A column with `editType: 'select'` edits through a dropdown instead:
+
+```php
+[
+    'k' => 'aktywny', 't' => 'Aktywny', 'filter' => 'select',
+    'badge' => true, 'valueLabels' => ['1' => 'Tak', '0' => 'Nie'], 'badgeColors' => ['1' => 'success', '0' => 'gray'],
+    'edit' => 'can_edit', 'editType' => 'select',
+    'editOptions' => [['value' => '1', 'label' => 'Tak'], ['value' => '0', 'label' => 'Nie']],
+]
+```
+
+The cell shows the value as usual (here a badge) with a chevron; picking an option calls the same
+`saveCell($id, 'aktywny', '0')` and merges the returned fields into the row. Picking the current value
+saves nothing. Like text edits it works on tree child rows where the `edit` field is truthy.
 
 Row actions without a `url` mount a Filament action via `mountAction($name, ['record' => $id])`, so they
 integrate with the page's regular action definitions.
@@ -336,10 +358,25 @@ With `urlState: true` the grid writes its search, column filters and sort into t
 /admin/orders?q=acme&sort=total:desc&f={"status":["open"],"total":{"min":"100"}}
 ```
 
-A sort equal to the configured default and empty filters are left out. On load the URL wins over the
-search remembered in `localStorage`, which wins over the config. Unknown columns, columns without a
+A sort equal to the configured default and empty filters are left out. Unknown columns, columns without a
 filter and wrongly shaped values are ignored, so stale or hand-edited links never break the grid. The
 column layout stays in `localStorage`.
+
+## Remembered state and default filters
+
+A grid with a `storageKey` remembers its search, column filters and sort in `localStorage` on every
+change, separately for each grid, under a key derived from `storageKey`: `rg-cols-orders` →
+`rg-state-orders`, any other key → `<storageKey>-state`. `rememberState: false` turns this off.
+
+On load the grid starts from, in this order:
+
+1. the URL state (`urlState`), when the URL carries any of the grid's params;
+2. the remembered state, when one is saved — also an empty one, so filters the user removed stay removed;
+3. `defaultFilters`;
+4. no filters (and the configured `sort`).
+
+"Clear filters" saves the cleared state, so the next visit starts without filters. Another browser or
+computer starts from `defaultFilters`. Remembered and default filters are validated like URL filters.
 
 ## Development
 

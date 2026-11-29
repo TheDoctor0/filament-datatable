@@ -70,13 +70,13 @@
                 </button>
 
                 <div class="rg-dd" @click.outside="columnMenuOpen = false">
-                    <button type="button" class="rg-colsbtn" title="{{ __('filament-datatable::datagrid.choose_columns') }}" @click="columnMenuOpen = !columnMenuOpen">
+                    <button type="button" class="rg-colsbtn" x-ref="columnsButton" title="{{ __('filament-datatable::datagrid.choose_columns') }}" @click="toggleColumnMenu()">
                         <svg class="fi-icon fi-size-md" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
                             <path d="M14 17h2.75A2.25 2.25 0 0 0 19 14.75v-9.5A2.25 2.25 0 0 0 16.75 3H14v14ZM12.5 3h-5v14h5V3ZM3.25 3H6v14H3.25A2.25 2.25 0 0 1 1 14.75v-9.5A2.25 2.25 0 0 1 3.25 3Z"/>
                         </svg>
                         <span>{{ __('filament-datatable::datagrid.columns') }}</span>
                     </button>
-                    <div class="ls-pop rg-cols" x-show="columnMenuOpen" x-cloak @click.outside="columnMenuOpen = false">
+                    <div class="ls-pop rg-cols" x-show="columnMenuOpen" x-cloak :style="columnMenuStyle" @click.outside="columnMenuOpen = false">
                         <div class="rg-cols-head">
                             <span>{{ __('filament-datatable::datagrid.columns') }}</span>
                             <button type="button" class="rg-reset" @click="resetColumns()">{{ __('filament-datatable::datagrid.reset') }}</button>
@@ -246,7 +246,7 @@
                             </template>
                             <template x-for="column in cellColumns" :key="column.k">
                                 <td class="rg-td" :class="column._spacer ? 'rg-spacer' : cellClass(column, row)" :style="cellStyle(column)">
-                                    <template x-if="!column._spacer && canEdit(column, row)">
+                                    <template x-if="!column._spacer && textEditable(column, row)">
                                         <div class="fi-ta-text-input">
                                             <div class="fi-input-wrp">
                                                 <div class="fi-input-wrp-content-ctn">
@@ -260,7 +260,17 @@
                                             </div>
                                         </div>
                                     </template>
-                                    <template x-if="!column._spacer && !canEdit(column, row) && isTreeColumn(column)">
+                                    <template x-if="!column._spacer && selectEditable(column, row) && !isTreeColumn(column)">
+                                        {{-- Select edit: the cell keeps its normal rendering; a click opens the options dropdown. --}}
+                                        <button type="button" class="rg-esel" :aria-label="column.t" aria-haspopup="listbox"
+                                                :aria-expanded="editMenuOpenFor(row, column) ? 'true' : 'false'"
+                                                @click.stop="openEditMenu(row, column, $event)">
+                                            <span :class="row ? cellView(row, column).cls : ''" :title="row ? cellView(row, column).title : ''"
+                                                  x-text="row ? cellView(row, column).text : ''"></span>
+                                            <svg class="rg-esel-chev" width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd"/></svg>
+                                        </button>
+                                    </template>
+                                    <template x-if="!column._spacer && !textEditable(column, row) && isTreeColumn(column)">
                                         <div class="rg-tree" :style="`padding-left:${treeIndent(row)}px`">
                                             <button type="button" class="rg-chev" x-show="row && row._hasChildren"
                                                     :class="isExpanded(row) && 'open'"
@@ -343,6 +353,17 @@
                 ->map(fn (array $item) => e($item['label']).': <b>–</b>')
                 ->implode('<span class="rg-sep">·</span>') !!}</div>
         @endif
+    </div>
+
+    {{-- Select-edit dropdown (one per grid, under the clicked cell) --}}
+    <div class="ls-pop rg-epop" role="listbox" x-ref="editPopover" x-show="editMenu" x-cloak :style="editMenu ? editMenu.style : ''"
+         @click.outside="editMenu = null" @keydown.escape.window="editMenu = null">
+        <template x-for="option in (editMenu ? editMenu.options : [])" :key="option.value">
+            <button type="button" class="rg-eopt" role="option" :class="editOptionIsCurrent(option) && 'on'"
+                    :aria-selected="editOptionIsCurrent(option) ? 'true' : 'false'" @click="chooseEditOption(option)">
+                <span :class="editOptionView(option).cls" x-text="editOptionView(option).text"></span>
+            </button>
+        </template>
     </div>
 
     {{-- Filter popover --}}
