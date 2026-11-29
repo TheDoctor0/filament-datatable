@@ -97,7 +97,6 @@
     .rg-esel:hover,.rg-esel[aria-expanded=true]{border-color:var(--rg-line);background:var(--rg-hover);}
     .rg-esel:focus-visible{outline:2px solid var(--rg-primary);outline-offset:0;}
     .rg-esel-chev{flex:none;color:var(--rg-muted);}
-    .rg-epop{position:fixed;overflow:auto;padding:4px;min-width:120px;}
     .rg-cols,.rg-fpop,.rg-epop{box-sizing:border-box;} /* the computed max-height includes padding and border */
     .rg-eopt{display:flex;align-items:center;width:100%;border:0;background:transparent;color:var(--rg-fg);text-align:left;
         padding:5px 6px;border-radius:6px;cursor:pointer;font:inherit;}
@@ -176,6 +175,8 @@
     .rg-drag-off{visibility:hidden;width:15px;}
     .rg-drag{color:var(--rg-muted);cursor:grab;display:inline-flex;}
     .rg-fpop{position:fixed;overflow:auto;}
+    /* After .ls-pop (position:absolute) — the select-edit menu is placed in viewport coordinates. */
+    .rg-epop{position:fixed;overflow:auto;padding:4px;min-width:120px;}
     .ls-pop input[type=text],.ls-pop input[type=date],.ls-pop input[type=number],.ls-pop input[type=datetime-local]{width:100%;box-sizing:border-box;border:1px solid var(--rg-line);
         border-radius:7px;padding:6px 8px;font-size:13px;margin-bottom:6px;background:var(--rg-bg);color:var(--rg-fg);}
     .ls-opts{max-height:240px;overflow:auto;margin:4px 0;}
