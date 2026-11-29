@@ -1848,8 +1848,10 @@ export default function datagrid(config) {
         bulkAction(name) {
             if (this.$wire) this.$wire.mountAction(name, { bulk: this.selectionPayload() });
         },
+        /** Bulk-bar button: primary filled; any other colour an outline button with the colour's text and icon. */
         actionColorClass(color) {
-            return color === 'primary' ? 'rg-btn-filled' : 'rg-btn-outline';
+            if (color === 'primary') return 'rg-btn-filled';
+            return color && color !== 'gray' ? `rg-btn-outline rg-act-${color}` : 'rg-btn-outline';
         },
 
         rowHighlightClass(row) {
