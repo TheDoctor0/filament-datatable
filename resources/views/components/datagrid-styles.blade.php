@@ -140,6 +140,18 @@
     .rg-act-warning:hover{color:#b45309;background:color-mix(in srgb,#b45309 12%,transparent);}
     .rg-act-success{color:#15803d;}
     .rg-act-success:hover{color:#15803d;background:color-mix(in srgb,#15803d 12%,transparent);}
+    .rg-act-teal{color:#0f766e;}
+    .rg-act-teal:hover{color:#0f766e;background:color-mix(in srgb,#0f766e 12%,transparent);}
+    .rg-act-indigo{color:#4338ca;}
+    .rg-act-indigo:hover{color:#4338ca;background:color-mix(in srgb,#4338ca 12%,transparent);}
+    .rg-act-orange{color:#c2410c;}
+    .rg-act-orange:hover{color:#c2410c;background:color-mix(in srgb,#c2410c 12%,transparent);}
+    .rg-act-pink{color:#be185d;}
+    .rg-act-pink:hover{color:#be185d;background:color-mix(in srgb,#be185d 12%,transparent);}
+    .rg-act-lime{color:#4d7c0f;}
+    .rg-act-lime:hover{color:#4d7c0f;background:color-mix(in srgb,#4d7c0f 12%,transparent);}
+    .rg-act-emerald{color:#047857;}
+    .rg-act-emerald:hover{color:#047857;background:color-mix(in srgb,#047857 12%,transparent);}
     .rg-act-info{color:#0369a1;}
     .rg-act-info:hover{color:#0369a1;background:color-mix(in srgb,#0369a1 12%,transparent);}
     .rg-act-purple{color:#7c3aed;}
