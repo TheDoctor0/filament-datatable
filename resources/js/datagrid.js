@@ -745,6 +745,15 @@ export function stateStorageKey(storageKey) {
     return storageKey.startsWith('rg-cols-') ? 'rg-state-' + storageKey.slice('rg-cols-'.length) : storageKey + '-state';
 }
 
+/**
+ * Search shared by grids with the same `sharedSearchKey`: the stored text replaces the grid's own remembered search,
+ * unless the URL carries a search (a link wins). Returns the search to use, or undefined to keep the grid's own.
+ */
+export function sharedSearchFor(urlSearch, storedSharedSearch) {
+    if (urlSearch !== undefined && urlSearch !== null) return undefined;
+    return storedSharedSearch === null || storedSharedSearch === undefined ? undefined : String(storedSharedSearch);
+}
+
 /** Config `defaultFilters` validated like URL filters: unknown columns and wrongly shaped values are dropped. */
 export function cleanDefaultFilters(defaultFilters, columnsByKey) {
     const clean = {};
@@ -1140,9 +1149,18 @@ export default function datagrid(config) {
             if (state.searchQuery !== undefined) this.searchQuery = state.searchQuery;
             if (state.sort) this.sort = state.sort;
             if (state.columnFilters) this.columnFilters = state.columnFilters;
+            if (this.config.sharedSearchKey) {
+                try {
+                    const shared = sharedSearchFor(urlState.searchQuery, localStorage.getItem(this.config.sharedSearchKey));
+                    if (shared !== undefined) this.searchQuery = shared;
+                } catch (error) { /* storage unavailable */ }
+            }
         },
         /** Remember search, filters and sort for this grid (an empty state too, so removed defaults stay removed). */
         persistSavedState() {
+            if (this.config.sharedSearchKey) {
+                try { localStorage.setItem(this.config.sharedSearchKey, this.searchQuery || ''); } catch (error) { /* */ }
+            }
             if (!this.stateKey) return;
             try {
                 const params = serializeGridState(new URLSearchParams(), {

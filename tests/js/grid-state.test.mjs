@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    cleanDefaultFilters, initialGridState, parseGridState, serializeGridState, stateStorageKey,
+    cleanDefaultFilters, initialGridState, parseGridState, serializeGridState, sharedSearchFor, stateStorageKey,
 } from '../../resources/js/datagrid.js';
 
 const COLUMNS = {
@@ -61,4 +61,11 @@ test('default filters are validated against the columns', () => {
     assert.deepEqual(cleanDefaultFilters({ aktywny: ['1', 2], kod: ['x'], brak: ['y'], saldo: 'zle', nazwa: 'dc' }, COLUMNS),
         { aktywny: ['1', '2'], nazwa: 'dc' });
     assert.deepEqual(cleanDefaultFilters(undefined, COLUMNS), {});
+});
+
+test('shared search: stored text replaces the grid search unless the URL has one', () => {
+    assert.equal(sharedSearchFor(undefined, '89220267'), '89220267');
+    assert.equal(sharedSearchFor(undefined, ''), '');
+    assert.equal(sharedSearchFor(undefined, null), undefined);
+    assert.equal(sharedSearchFor('KAUFLAND', '89220267'), undefined);
 });
