@@ -30,7 +30,7 @@ the grid as plain row fields — see [Derived row fields](#derived-row-fields).
 - **Column picker** — search, show/hide, pin, drag to reorder, reset to defaults; the layout (visibility,
   order, pins, widths, quick filters) is persisted in `localStorage`. The picker and the filter popovers are
   never clipped by the card: they end at the bottom of the viewport and scroll inside, also in low grids.
-- **Per-column filters** — text (contains), number range plus a pick-list of values, date range, datetime range
+- **Per-column filters** — text (contains), number range plus a pick-list of values, date range, datetime range (day plus an optional time; no time = the whole day)
   and multi-select. Filters apply on "Apply"; active ones show as a badge or as removable chips.
 - **Quick-filter bar** — chosen filters one click away above the grid; any filterable column can be added.
 - **Pinned columns + sticky actions** — pin columns to the left (sticky while scrolling sideways) and keep

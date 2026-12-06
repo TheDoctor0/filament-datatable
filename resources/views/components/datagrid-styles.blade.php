@@ -189,7 +189,7 @@
     .rg-fpop{position:fixed;overflow:auto;}
     /* After .ls-pop (position:absolute) — the select-edit menu is placed in viewport coordinates. */
     .rg-epop{position:fixed;overflow:auto;padding:4px;min-width:120px;}
-    .ls-pop input[type=text],.ls-pop input[type=date],.ls-pop input[type=number],.ls-pop input[type=datetime-local]{width:100%;box-sizing:border-box;border:1px solid var(--rg-line);
+    .ls-pop input[type=text],.ls-pop input[type=date],.ls-pop input[type=number],.ls-pop input[type=datetime-local],.ls-pop input[type=time]{width:100%;box-sizing:border-box;border:1px solid var(--rg-line);
         border-radius:7px;padding:6px 8px;font-size:13px;margin-bottom:6px;background:var(--rg-bg);color:var(--rg-fg);}
     .ls-opts{max-height:240px;overflow:auto;margin:4px 0;}
     .ls-opt{display:flex;gap:8px;align-items:center;padding:4px 2px;cursor:pointer;}
@@ -292,5 +292,6 @@
     .rg-fsec{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--rg-muted);margin:2px 0 6px;}
     .rg-range{display:flex;gap:6px;}
     .rg-range input{min-width:0;}
+    .rg-datetime{display:grid;grid-template-columns:minmax(0,1fr) 108px;gap:6px;}
     .rg-empty{display:flex;flex-direction:column;align-items:center;gap:12px;}
 </style>

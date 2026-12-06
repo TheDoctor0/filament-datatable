@@ -120,6 +120,21 @@ export function formatDateTime(value) {
     return String(value ?? '').slice(0, 16).replace('T', ' ');
 }
 
+/**
+ * Datetime filter bound from its day and optional time fields: "2026-01-26" + "14:30" → "2026-01-26T14:30",
+ * no time → "2026-01-26" (the whole day), no day → null.
+ */
+export function joinDateTime(day, time) {
+    if (!day) return null;
+    return time ? `${day}T${time}` : day;
+}
+
+/** Datetime filter bound split back into its fields: "2026-01-26T14:30" → { day: "2026-01-26", time: "14:30" }. */
+export function splitDateTime(value) {
+    const text = normaliseDateTime(value);
+    return { day: text.slice(0, 10), time: text.slice(11, 16) };
+}
+
 /** "2026-01-26 …" → "2026-01-26" */
 export function formatDate(value) {
     return String(value ?? '').slice(0, 10);
@@ -190,7 +205,8 @@ export function rowPassesColumnFilter(row, column, filterValue) {
     if (kind === 'datetime') {
         const cell = normaliseDateTime(cellValue);
         if (filterValue.od && cell < normaliseDateTime(filterValue.od)) return false;
-        if (filterValue.do && cell > normaliseDateTime(filterValue.do)) return false;
+        // An upper bound without a time covers the whole day.
+        if (filterValue.do && cell > normaliseDateTime(filterValue.do).padEnd(16, ' 23:59').slice(0, 16)) return false;
         return true;
     }
     if (kind === 'date') {
@@ -1738,6 +1754,14 @@ export default function datagrid(config) {
             const range = { ...(this.filterDraft[key] || {}) };
             range[bound] = value || null;
             this.filterDraft[key] = range;
+        },
+        /** Day or time field of a datetime bound; the time is optional and stays when the day changes. */
+        dateTimeField(key, bound, field) {
+            return splitDateTime((this.filterDraft[key] || {})[bound])[field];
+        },
+        setDateTimeField(key, bound, field, value) {
+            const parts = { ...splitDateTime((this.filterDraft[key] || {})[bound]), [field]: value };
+            this.setRangeBound(key, bound, joinDateTime(parts.day, parts.time));
         },
         setNumberBound(key, bound, value) {
             const range = { ...(this.filterDraft[key] || {}) };

@@ -15,6 +15,8 @@ return [
     'contains' => 'zawiera…',
     'from' => 'od',
     'to' => 'do',
+    'time_optional' => 'godzina (opcjonalnie)',
+    'time_hint' => 'Bez godziny: cały dzień.',
     'clear' => 'Wyczyść',
     'apply' => 'Zastosuj',
     'clear_all_filters' => 'Wyczyść wszystkie filtry',

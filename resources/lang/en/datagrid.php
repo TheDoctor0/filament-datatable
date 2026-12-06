@@ -15,6 +15,8 @@ return [
     'contains' => 'contains…',
     'from' => 'from',
     'to' => 'to',
+    'time_optional' => 'time (optional)',
+    'time_hint' => 'No time: the whole day.',
     'clear' => 'Clear',
     'apply' => 'Apply',
     'clear_all_filters' => 'Clear all filters',

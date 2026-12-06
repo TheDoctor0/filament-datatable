@@ -408,9 +408,16 @@
         <template x-if="filterColumn && filterColumn.filter === 'datetime'">
             <div>
                 <div style="font-size:11px;color:var(--rg-muted)">{{ __('filament-datatable::datagrid.from') }}</div>
-                <input type="datetime-local" title="{{ __('filament-datatable::datagrid.from') }}" :value="(filterDraft[filterColumn.k] || {}).od || ''" @change="setRangeBound(filterColumn.k, 'od', $event.target.value)">
+                <div class="rg-datetime">
+                    <input type="date" title="{{ __('filament-datatable::datagrid.from') }}" :value="dateTimeField(filterColumn.k, 'od', 'day')" @change="setDateTimeField(filterColumn.k, 'od', 'day', $event.target.value)">
+                    <input type="time" title="{{ __('filament-datatable::datagrid.time_optional') }}" :value="dateTimeField(filterColumn.k, 'od', 'time')" @change="setDateTimeField(filterColumn.k, 'od', 'time', $event.target.value)">
+                </div>
                 <div style="font-size:11px;color:var(--rg-muted)">{{ __('filament-datatable::datagrid.to') }}</div>
-                <input type="datetime-local" title="{{ __('filament-datatable::datagrid.to') }}" :value="(filterDraft[filterColumn.k] || {}).do || ''" @change="setRangeBound(filterColumn.k, 'do', $event.target.value)">
+                <div class="rg-datetime">
+                    <input type="date" title="{{ __('filament-datatable::datagrid.to') }}" :value="dateTimeField(filterColumn.k, 'do', 'day')" @change="setDateTimeField(filterColumn.k, 'do', 'day', $event.target.value)">
+                    <input type="time" title="{{ __('filament-datatable::datagrid.time_optional') }}" :value="dateTimeField(filterColumn.k, 'do', 'time')" @change="setDateTimeField(filterColumn.k, 'do', 'time', $event.target.value)">
+                </div>
+                <div style="font-size:11px;color:var(--rg-muted)">{{ __('filament-datatable::datagrid.time_hint') }}</div>
             </div>
         </template>
         <template x-if="filterColumn && filterColumn.filter === 'text'">

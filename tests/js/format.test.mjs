@@ -20,3 +20,20 @@ test('small integers skip the formatter only for ASCII-digit locales', () => {
     assert.equal(formatNumber('42', 'pl-PL'), '42');
     assert.equal(formatNumber(42, 'ar-EG'), (42).toLocaleString('ar-EG'));
 });
+
+test('datetime filter bound joins a day with an optional time and splits back', async () => {
+    const { joinDateTime, splitDateTime, rowPassesColumnFilter } = await import('../../resources/js/datagrid.js');
+    assert.equal(joinDateTime('2026-11-19', '08:30'), '2026-11-19T08:30');
+    assert.equal(joinDateTime('2026-11-19', ''), '2026-11-19');
+    assert.equal(joinDateTime('', '08:30'), null);
+    assert.deepEqual(splitDateTime('2026-11-19T08:30'), { day: '2026-11-19', time: '08:30' });
+    assert.deepEqual(splitDateTime('2026-11-19'), { day: '2026-11-19', time: '' });
+    assert.deepEqual(splitDateTime(null), { day: '', time: '' });
+
+    const column = { k: 'data', filter: 'datetime' };
+    const passes = (cell, filter) => rowPassesColumnFilter({ data: cell }, column, filter);
+    assert.equal(passes('2026-11-19 17:01:00', { do: '2026-11-19' }), true, 'a day without a time covers the whole day');
+    assert.equal(passes('2026-11-19 17:01:00', { do: '2026-11-19T12:00' }), false);
+    assert.equal(passes('2026-11-19 12:00:59', { od: '2026-11-19T12:00', do: '2026-11-19T12:00' }), true, 'a bound covers its whole minute');
+    assert.equal(passes('2026-11-18 23:59:00', { od: '2026-11-19' }), false);
+});
