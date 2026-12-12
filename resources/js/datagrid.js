@@ -518,6 +518,17 @@ export class ServerRowSource {
         });
     }
 
+    /**
+     * Loads the neighbouring block before the window reaches it (within half a block of either edge), so scrolling
+     * on shows rows instead of empty slots while the request is in flight.
+     */
+    prefetchAround(first, count) {
+        const margin = Math.floor(this.blockSize / 2);
+        for (const index of [first - margin, first + count + margin]) {
+            if (index >= 0 && index < this.filteredTotal) this.ensureBlock(Math.floor(index / this.blockSize));
+        }
+    }
+
     async request(start, length) {
         this.draw += 1;
         const draw = this.draw;
@@ -905,6 +916,14 @@ export const ACTION_ICONS = {
     'x-circle': actionIconSvg('<path d="m9 9 6 6m0-6-6 6"/><circle cx="12" cy="12" r="9"/>'),
 };
 
+/**
+ * A plain cell is just text: not editable, not a link, no tag, not the tree column. Plain cells render through one
+ * effect (paintCell) that writes text, class and title directly, instead of a dozen bindings re-run on every scroll step.
+ */
+export function isPlainColumn(column, tree = null) {
+    return !column.edit && !column.link && !column.tag && !(tree && tree.column === column.k);
+}
+
 /* ------------------------------------------------------------------ *
  * The Alpine component                                                *
  * ------------------------------------------------------------------ */
@@ -912,6 +931,7 @@ export const ACTION_ICONS = {
 export default function datagrid(config) {
     // Index columns by key once; reused by the row source and the render layer.
     config._columnsByKey = Object.fromEntries((config.columns || []).map((column) => [column.k, column]));
+    for (const column of config.columns || []) column._plain = isPlainColumn(column, config.tree);
 
     if (config.tree && (config.selectable || (config.bulkActions || []).length > 0)) {
         console.warn('[datagrid] tree mode does not support selection; selectable/bulkActions are ignored.');
@@ -1186,16 +1206,20 @@ export default function datagrid(config) {
             const scroller = this.$refs.scroller;
             if (!scroller) return;
             if (this.editMenu) this.editMenu = null; // its cell scrolled away from under it
+            // Both positions are read before anything is written: a read after the spacer heights change would force
+            // a synchronous layout on every scroll event.
+            const { scrollTop, scrollLeft } = scroller;
             // Clamp so the pool never runs past the end (keeps a full pool of real rows at the bottom).
             const maxFirst = Math.max(0, this.source.total() - this.poolSize);
-            const nextRow = Math.min(maxFirst, Math.max(0, Math.floor(scroller.scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS));
+            const nextRow = Math.min(maxFirst, Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS));
             if (nextRow !== this.firstIndex) {
                 this.firstIndex = nextRow;
                 this.recomputePadding();
+                if (this.source.prefetchAround) this.source.prefetchAround(nextRow, this.poolSize);
             }
-            if (scroller.scrollLeft !== this._lastScrollLeft) {
-                this._lastScrollLeft = scroller.scrollLeft;
-                const scrolled = scroller.scrollLeft > 0;
+            if (scrollLeft !== this._lastScrollLeft) {
+                this._lastScrollLeft = scrollLeft;
+                const scrolled = scrollLeft > 0;
                 if (scrolled !== this.scrolledX) this.scrolledX = scrolled;
                 this.recomputeColumnWindow();
             }
@@ -2030,6 +2054,13 @@ export default function datagrid(config) {
                 return { text: String(value), cls: `rg-badge rg-c-${color}`, title: String(raw ?? '') };
             }
             return { text: String(value ?? ''), cls: '', title: '' };
+        },
+        /** Plain cell (isPlainColumn): text, class and title in one effect, written only when they change. */
+        paintCell(element, row, column) {
+            const view = row ? this.cellView(row, column) : EMPTY_CELL;
+            if (element.className !== view.cls) element.className = view.cls;
+            if (element.title !== view.title) element.title = view.title;
+            if (element.textContent !== view.text) element.textContent = view.text;
         },
         cellClass(column, row) {
             return [

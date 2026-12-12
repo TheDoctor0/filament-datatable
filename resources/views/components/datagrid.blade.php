@@ -247,69 +247,79 @@
                             </template>
                             <template x-for="column in cellColumns" :key="column.k">
                                 <td class="rg-td" :class="column._spacer ? 'rg-spacer' : cellClass(column, row)" :style="cellStyle(column)">
-                                    <template x-if="!column._spacer && textEditable(column, row)">
-                                        <div class="fi-ta-text-input">
-                                            <div class="fi-input-wrp">
-                                                <div class="fi-input-wrp-content-ctn">
-                                                    <input class="fi-input fi-align-start" type="text" :aria-label="column.t"
-                                                           :placeholder="column.placeholder || ''"
-                                                           :title="row ? (row[column.k] ?? '') : ''"
-                                                           :value="row ? (row[column.k] ?? '') : ''"
-                                                           @change="row && saveCell(row, column.k, $event.target.value)"
-                                                           @keydown.enter="$event.target.blur()">
+                                    {{-- Plain text cell: one effect per cell. The other branches start with column checks so a
+                                         plain cell never re-runs them when the slot shows another row. --}}
+                                    <template x-if="column._plain && !column._spacer">
+                                        <span x-effect="paintCell($el, row, column)"></span>
+                                    </template>
+                                    {{-- Every other cell kind, set up only for columns that need it (display:contents keeps the layout). --}}
+                                    <template x-if="!column._plain && !column._spacer">
+                                        <span class="rg-cell-kinds" style="display:contents">
+                                            <template x-if="textEditable(column, row)">
+                                                <div class="fi-ta-text-input">
+                                                    <div class="fi-input-wrp">
+                                                        <div class="fi-input-wrp-content-ctn">
+                                                            <input class="fi-input fi-align-start" type="text" :aria-label="column.t"
+                                                                   :placeholder="column.placeholder || ''"
+                                                                   :title="row ? (row[column.k] ?? '') : ''"
+                                                                   :value="row ? (row[column.k] ?? '') : ''"
+                                                                   @change="row && saveCell(row, column.k, $event.target.value)"
+                                                                   @keydown.enter="$event.target.blur()">
+                                                        </div>
+                                                    </div>
                                                 </div>
-                                            </div>
-                                        </div>
-                                    </template>
-                                    <template x-if="!column._spacer && selectEditable(column, row) && !isTreeColumn(column)">
-                                        {{-- Select edit: the cell keeps its normal rendering; a click opens the options dropdown. --}}
-                                        <button type="button" class="rg-esel" :aria-label="column.t" aria-haspopup="listbox"
-                                                :aria-expanded="editMenuOpenFor(row, column) ? 'true' : 'false'"
-                                                @click.stop="openEditMenu(row, column, $event)">
-                                            <span :class="row ? cellView(row, column).cls : ''" :title="row ? cellView(row, column).title : ''"
-                                                  x-text="row ? cellView(row, column).text : ''"></span>
-                                            <svg class="rg-esel-chev" width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd"/></svg>
-                                        </button>
-                                    </template>
-                                    <template x-if="!column._spacer && !textEditable(column, row) && isTreeColumn(column)">
-                                        <div class="rg-tree" :style="`padding-left:${treeIndent(row)}px`">
-                                            <button type="button" class="rg-chev" x-show="row && row._hasChildren"
-                                                    :class="isExpanded(row) && 'open'"
-                                                    :aria-expanded="isExpanded(row) ? 'true' : 'false'"
-                                                    :aria-label="isExpanded(row) ? '{{ __('filament-datatable::datagrid.collapse') }}' : '{{ __('filament-datatable::datagrid.expand') }}'"
-                                                    @click.stop="toggleRow(row)">
-                                                <span class="rg-spin" x-show="isTreeLoading(row)"></span>
-                                                <svg x-show="!isTreeLoading(row)" width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd"/></svg>
-                                            </button>
-                                            <span class="rg-chev-gap" x-show="!(row && row._hasChildren)"></span>
-                                            <template x-if="cellLink(column, row)">
-                                                <a class="rg-tree-txt rg-link" :href="cellLink(column, row)" :target="column.newTab ? '_blank' : '_self'" @click.stop
-                                                   :title="row ? (cellView(row, column).title || cellView(row, column).text) : ''"
+                                            </template>
+                                            <template x-if="selectEditable(column, row) && !isTreeColumn(column)">
+                                                {{-- Select edit: the cell keeps its normal rendering; a click opens the options dropdown. --}}
+                                                <button type="button" class="rg-esel" :aria-label="column.t" aria-haspopup="listbox"
+                                                        :aria-expanded="editMenuOpenFor(row, column) ? 'true' : 'false'"
+                                                        @click.stop="openEditMenu(row, column, $event)">
+                                                    <span :class="row ? cellView(row, column).cls : ''" :title="row ? cellView(row, column).title : ''"
+                                                          x-text="row ? cellView(row, column).text : ''"></span>
+                                                    <svg class="rg-esel-chev" width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clip-rule="evenodd"/></svg>
+                                                </button>
+                                            </template>
+                                            <template x-if="!textEditable(column, row) && isTreeColumn(column)">
+                                                <div class="rg-tree" :style="`padding-left:${treeIndent(row)}px`">
+                                                    <button type="button" class="rg-chev" x-show="row && row._hasChildren"
+                                                            :class="isExpanded(row) && 'open'"
+                                                            :aria-expanded="isExpanded(row) ? 'true' : 'false'"
+                                                            :aria-label="isExpanded(row) ? '{{ __('filament-datatable::datagrid.collapse') }}' : '{{ __('filament-datatable::datagrid.expand') }}'"
+                                                            @click.stop="toggleRow(row)">
+                                                        <span class="rg-spin" x-show="isTreeLoading(row)"></span>
+                                                        <svg x-show="!isTreeLoading(row)" width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 0 1 .02-1.06L11.168 10 7.23 6.29a.75.75 0 1 1 1.04-1.08l4.5 4.25a.75.75 0 0 1 0 1.08l-4.5 4.25a.75.75 0 0 1-1.06-.02Z" clip-rule="evenodd"/></svg>
+                                                    </button>
+                                                    <span class="rg-chev-gap" x-show="!(row && row._hasChildren)"></span>
+                                                    <template x-if="cellLink(column, row)">
+                                                        <a class="rg-tree-txt rg-link" :href="cellLink(column, row)" :target="column.newTab ? '_blank' : '_self'" @click.stop
+                                                           :title="row ? (cellView(row, column).title || cellView(row, column).text) : ''"
+                                                           x-text="row ? cellView(row, column).text : ''"></a>
+                                                    </template>
+                                                    <template x-if="!cellLink(column, row)">
+                                                        <span class="rg-tree-txt" :class="row ? cellView(row, column).cls : ''"
+                                                              :title="row ? (cellView(row, column).title || cellView(row, column).text) : ''"
+                                                              x-text="row ? cellView(row, column).text : ''"></span>
+                                                    </template>
+                                                    <template x-if="cellTag(column, row)">
+                                                        <span class="rg-badge rg-tag" :class="cellTag(column, row).cls" x-text="cellTag(column, row).text"></span>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                            <template x-if="!canEdit(column, row) && !isTreeColumn(column) && cellLink(column, row)">
+                                                <a class="rg-link" :class="row ? cellView(row, column).cls : ''" :href="cellLink(column, row)"
+                                                   :target="column.newTab ? '_blank' : '_self'" @click.stop
+                                                   :title="row ? cellView(row, column).title : ''"
                                                    x-text="row ? cellView(row, column).text : ''"></a>
                                             </template>
-                                            <template x-if="!cellLink(column, row)">
-                                                <span class="rg-tree-txt" :class="row ? cellView(row, column).cls : ''"
-                                                      :title="row ? (cellView(row, column).title || cellView(row, column).text) : ''"
+                                            <template x-if="!canEdit(column, row) && !isTreeColumn(column) && !cellLink(column, row)">
+                                                <span :class="row ? cellView(row, column).cls : ''"
+                                                      :title="row ? cellView(row, column).title : ''"
                                                       x-text="row ? cellView(row, column).text : ''"></span>
                                             </template>
-                                            <template x-if="cellTag(column, row)">
+                                            <template x-if="!isTreeColumn(column) && cellTag(column, row)">
                                                 <span class="rg-badge rg-tag" :class="cellTag(column, row).cls" x-text="cellTag(column, row).text"></span>
                                             </template>
-                                        </div>
-                                    </template>
-                                    <template x-if="!column._spacer && !canEdit(column, row) && !isTreeColumn(column) && cellLink(column, row)">
-                                        <a class="rg-link" :class="row ? cellView(row, column).cls : ''" :href="cellLink(column, row)"
-                                           :target="column.newTab ? '_blank' : '_self'" @click.stop
-                                           :title="row ? cellView(row, column).title : ''"
-                                           x-text="row ? cellView(row, column).text : ''"></a>
-                                    </template>
-                                    <template x-if="!column._spacer && !canEdit(column, row) && !isTreeColumn(column) && !cellLink(column, row)">
-                                        <span :class="row ? cellView(row, column).cls : ''"
-                                              :title="row ? cellView(row, column).title : ''"
-                                              x-text="row ? cellView(row, column).text : ''"></span>
-                                    </template>
-                                    <template x-if="!column._spacer && !isTreeColumn(column) && cellTag(column, row)">
-                                        <span class="rg-badge rg-tag" :class="cellTag(column, row).cls" x-text="cellTag(column, row).text"></span>
+                                        </span>
                                     </template>
                                 </td>
                             </template>
