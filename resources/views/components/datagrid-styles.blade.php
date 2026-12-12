@@ -198,6 +198,8 @@
     .ls-actions button{flex:1;border-radius:7px;padding:6px 0;font-weight:600;font-size:12.5px;cursor:pointer;
         border:1px solid var(--rg-line);background:var(--rg-bg);color:var(--rg-fg);}
     .ls-actions .ls-apply{background:var(--rg-primary);color:#fff;border-color:var(--rg-primary);}
+    .ls-actions .ls-apply:disabled{opacity:.45;cursor:not-allowed;}
+    .ls-opts .rg-opt-all{font-weight:600;border-bottom:1px solid var(--rg-line);margin-bottom:3px;padding-bottom:6px;}
     .ls-pop input[type=text]:focus,.ls-pop input[type=number]:focus{outline:2px solid color-mix(in srgb,var(--rg-primary) 40%,transparent);outline-offset:0;}
 
     /* Thicker, easier-to-grab scrollbars on the grid viewport: a visible track and a solid thumb.

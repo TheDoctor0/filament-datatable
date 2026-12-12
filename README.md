@@ -176,6 +176,7 @@ notification instead of downloading the error page.
 | `quickFilters`       | `string[]`        | Enables the quick-filter bar with these columns as default pills. Users add any filterable column ("Add filter") or remove pills; the set is persisted with the layout. |
 | `filterChips`        | bool              | Show one removable chip per active filter (and the search) next to the search box, plus "Clear filters", instead of the single summary badge. Clicking a chip reopens its filter. |
 | `bulkExport`         | `string[]`        | Built-in "Export selected" buttons on the bulk bar, e.g. `['xlsx', 'csv']`. Implies `selectable`. Exports only the checked rows, in view order. |
+| `emptyFilterValue`   | string            | Option value of the „(empty)” choice in `select` lists, shown last as in Excel. Defaults to `__EMPTY__`. |
 | `numValueList`       | bool              | `num` filters also offer a pick-list of the column's values (ANDed with the range). Defaults to `true`; per column `valueList: false` turns it off. |
 | `numValueListMax`    | number            | Hide the num pick-list when a column has more distinct values than this. Defaults to `500`. |
 
@@ -186,7 +187,7 @@ notification instead of downloading the error page.
 | `k`           | string            | Row field key. Required. |
 | `t`           | string            | Header label. Required. |
 | `type`        | string            | Cell rendering: `text` (default), `num` (locale number), `sign` (signed number, positive/negative styled), `date`, `datetime`. |
-| `filter`      | string            | Filter control: `text`, `num`, `date`, `datetime`, `select`. Omit for no filter. A `num` filter value is `{min?, max?, in?: [...]}`; empty cells never match an active num filter. |
+| `filter`      | string            | Filter control: `text`, `num`, `date`, `datetime`, `select`. Omit for no filter. A `num` filter value is `{min?, max?, in?: [...]}`; empty cells never match an active num filter. A `select` filter works like Excel (everything checked, uncheck to hide, „(Select all)”, a search keeps only the checked results); its value is an array (only these values) or `{not: [...]}` (every value but these, so values that appear later stay visible). |
 | `valueList`   | bool              | `num` filter only: `false` hides the value pick-list for this column. |
 | `valueLabels` | `{raw: label}`    | Display label per raw value — applied to the cell text and to `select` filter options. Filtering still matches the raw value. |
 | `edit`        | bool \| string   | Render the cell as an editable text input. A string is a row field name: the cell is editable only in rows where that field is truthy (plain text elsewhere). |
@@ -310,9 +311,12 @@ grid `POST`s to `dataUrl` (with `X-CSRF-TOKEN` from `csrf`) a JSON body:
   "length": 200,
   "search": "…",
   "sort": { "key": "created_at", "dir": "desc" },
-  "filters": { "status": ["open"], "total": { "min": "0" } }
+  "filters": { "status": ["open"], "region": { "not": ["north"] }, "total": { "min": "0" } }
 }
 ```
+
+A `select` filter arrives as an array (`IN`) or as `{"not": [...]}` (`NOT IN`; keep rows with an empty value unless
+the empty option is in the list).
 
 Your endpoint must respond with:
 

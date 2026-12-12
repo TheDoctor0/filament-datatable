@@ -176,9 +176,55 @@ export function mergeFilters(current, overrides) {
     return merged;
 }
 
+/* ------------------------------------------------------------------ *
+ * Select filters like Excel: everything checked, uncheck to hide      *
+ * ------------------------------------------------------------------ */
+
+/**
+ * Editable form of a select filter: `{in: [...]}` (only these values) or `{not: [...]}` (every value but these).
+ * No filter = `{not: []}` (everything checked); a plain array (links, saved states) = `{in: array}`.
+ */
+export function selectDraft(value) {
+    if (Array.isArray(value)) return { in: value.map(String) };
+    if (value && Array.isArray(value.not)) return { not: value.not.map(String) };
+    if (value && Array.isArray(value.in)) return { in: value.in.map(String) };
+    return { not: [] };
+}
+
+/** Is the value checked in a select draft? */
+export function selectChecked(draft, value) {
+    return draft.not ? !draft.not.includes(value) : draft.in.includes(value);
+}
+
+/** The draft with one value checked or unchecked; the mode (`in` / `not`) stays. */
+export function toggleSelectValue(draft, value) {
+    const list = [...(draft.not ?? draft.in)];
+    const index = list.indexOf(value);
+    if (index >= 0) list.splice(index, 1);
+    else list.push(value);
+    return draft.not ? { not: list } : { in: list };
+}
+
+/** „(Zaznacz wszystko)” over these values: 'all', 'none' or 'some' checked. */
+export function selectAllState(draft, values) {
+    const checked = values.filter((value) => selectChecked(draft, value)).length;
+    if (checked === values.length) return 'all';
+    return checked === 0 ? 'none' : 'some';
+}
+
+/**
+ * Filter value a select draft applies: null = no filter (everything checked), an array = only these,
+ * `{not: [...]}` = every value but these, so values that appear later stay visible. `values` = the column's options.
+ */
+export function selectFilterValue(draft, values) {
+    if (draft.not) return draft.not.length > 0 ? { not: [...draft.not] } : null;
+    if (values.length > 0 && values.every((value) => draft.in.includes(value))) return null;
+    return [...draft.in];
+}
+
 /**
  * Does a row pass a single column filter? `kind` is the column's declared filter type.
- * Values shapes: select → array; num → {min?, max?, in?: [...]}; datetime/date → {od,do}; text → string.
+ * Values shapes: select → array or {not: [...]}; num → {min?, max?, in?: [...]}; datetime/date → {od,do}; text → string.
  * A num filter ANDs its picked values (`in`) with its range; an empty cell never satisfies either.
  */
 export function rowPassesColumnFilter(row, column, filterValue) {
@@ -187,8 +233,9 @@ export function rowPassesColumnFilter(row, column, filterValue) {
     const cellValue = row[column.k];
 
     if (kind === 'select') {
-        return !Array.isArray(filterValue) || filterValue.length === 0
-            || filterValue.includes(String(cellValue ?? ''));
+        const cell = String(cellValue ?? '');
+        if (Array.isArray(filterValue)) return filterValue.length === 0 || filterValue.includes(cell);
+        return !Array.isArray(filterValue.not) || !filterValue.not.includes(cell);
     }
     if (kind === 'num') {
         const picked = Array.isArray(filterValue.in) ? filterValue.in : [];
@@ -329,11 +376,17 @@ function rangeText(from, to) {
     return '';
 }
 
-/** Short human text of an active filter value, for the active-filter chips. */
-export function describeFilterValue(column, value, locale = DEFAULT_LOCALE) {
+/**
+ * Short human text of an active filter value, for the active-filter chips. `words.without` prefixes a select filter
+ * that hides values ("without EURO").
+ */
+export function describeFilterValue(column, value, locale = DEFAULT_LOCALE, words = { without: 'without' }) {
     if (isEmptyFilterValue(value)) return '';
     const kind = column.filter;
-    if (kind === 'select') return shortList(value.map((item) => String(valueLabel(column, item) ?? item)));
+    if (kind === 'select') {
+        const label = (item) => String(valueLabel(column, item) ?? item);
+        return Array.isArray(value) ? shortList(value.map(label)) : `${words.without} ${shortList(value.not.map(label))}`;
+    }
     if (kind === 'num') {
         const parts = [];
         if (Array.isArray(value.in) && value.in.length) parts.push(shortList(value.in.map((item) => formatNumber(item, locale))));
@@ -664,9 +717,10 @@ const isText = (value) => typeof value === 'string' || typeof value === 'number'
 export function cleanFilterValue(kind, value) {
     if (value == null) return null;
     if (kind === 'select') {
-        if (!Array.isArray(value)) return null;
-        const values = value.filter(isText).map(String);
-        return values.length > 0 ? values : null;
+        if (!Array.isArray(value) && !(value && typeof value === 'object' && Array.isArray(value.not))) return null;
+        const values = (Array.isArray(value) ? value : value.not).filter(isText).map(String);
+        if (values.length === 0) return null;
+        return Array.isArray(value) ? values : { not: values };
     }
     if (kind === 'text') {
         return isText(value) && String(value) !== '' ? String(value) : null;
@@ -928,6 +982,8 @@ export default function datagrid(config) {
         draggingFrom: null,
         filterColumn: null,
         filterOptionSearch: '',
+        // Values checked among the search results while the option search has text (Excel: Apply keeps only these).
+        searchPicks: null,
         filterStyle: '',
         editMenu: null,           // open select-edit dropdown: {key, options, style, target: {row, column}}
 
@@ -1665,6 +1721,7 @@ export default function datagrid(config) {
             const value = this.columnFilters[key];
             if (isEmptyFilterValue(value)) return 0;
             if (Array.isArray(value)) return value.length;
+            if (typeof value === 'object' && Array.isArray(value.not)) return value.not.length;
             if (typeof value === 'object') {
                 const picked = Array.isArray(value.in) ? value.in.length : 0;
                 const ranged = Object.entries(value).some(([bound, item]) => bound !== 'in' && !isEmptyFilterValue(item));
@@ -1685,6 +1742,7 @@ export default function datagrid(config) {
         /** Open the filter popover for a column under an anchor rect (header funnel, bar pill, chip). */
         openFilterAt(column, rect) {
             this.filterOptionSearch = '';
+            this.searchPicks = null;
             this.filterColumn = this.columnsByKey[column.k] || column;
             // Seed draft z zatwierdzonej wartości (głęboka kopia), bez dotykania columnFilters.
             const current = this.columnFilters[column.k];
@@ -1735,19 +1793,57 @@ export default function datagrid(config) {
             const numeric = column.filter === 'num';
             const label = (value) => (numeric ? formatNumber(value, this.locale) : valueLabel(column, value));
             // Backend może zwrócić skalary lub obiekty {value,label} (np. sentinel „(puste)").
-            return this.distinctFor(column.k).map((item) => (item && typeof item === 'object')
+            const options = this.distinctFor(column.k).map((item) => (item && typeof item === 'object')
                 ? { value: String(item.value), label: item.label ?? label(item.value) }
                 : { value: String(item), label: label(item) });
+            // As in Excel, „(puste)” closes a select list.
+            const emptyValue = this.config.emptyFilterValue ?? '__EMPTY__';
+            return column.filter === 'select'
+                ? [...options.filter((option) => option.value !== emptyValue), ...options.filter((option) => option.value === emptyValue)]
+                : options;
+        },
+        /** Values of the open select filter's options that match the option search. */
+        visibleFilterValues(column) {
+            return this.filterOptions(column).filter((option) => this.optionMatches(option)).map((option) => option.value);
+        },
+        /** Option search typed: like Excel, every matching value starts checked and Apply keeps only the checked ones. */
+        setOptionSearch(column, text) {
+            this.filterOptionSearch = text;
+            this.searchPicks = text ? this.visibleFilterValues(column) : null;
+        },
+        /** Draft of a select filter, `{in}` or `{not}` (selectDraft). */
+        selectDraftOf(key) {
+            return this.searchPicks ? { in: this.searchPicks } : selectDraft(this.filterDraft[key]);
+        },
+        optionChecked(key, value) {
+            return selectChecked(this.selectDraftOf(key), value);
+        },
+        /** „(Zaznacz wszystko)” / „(Zaznacz wyniki wyszukiwania)” is in this state: 'all', 'none' or 'some'. */
+        selectAllIs(column, state) {
+            return selectAllState(this.selectDraftOf(column.k), this.visibleFilterValues(column)) === state;
+        },
+        toggleFilterSelectAll(column) {
+            const values = this.visibleFilterValues(column);
+            const allChecked = selectAllState(this.selectDraftOf(column.k), values) === 'all';
+            if (this.searchPicks) this.searchPicks = allChecked ? [] : [...values];
+            else this.filterDraft[column.k] = allChecked ? { in: [] } : { not: [] };
+        },
+        /** Apply needs at least one checked value (Excel disables OK otherwise); lists not loaded yet do not block. */
+        canApplyFilter(column) {
+            if (!column || column.filter !== 'select') return true;
+            if (this.searchPicks) return this.searchPicks.length > 0;
+            const values = this.filterOptions(column).map((option) => option.value);
+            return values.length === 0 || selectAllState(this.selectDraftOf(column.k), values) !== 'none';
         },
         // Filtry są ODROCZONE: edycja trafia do draftu dla otwartej kolumny,
         // a widok odświeża się dopiero po „Zastosuj" (applyFilter). Zamknięcie
         // popovera bez „Zastosuj" (klik poza / Escape) porzuca draft.
         toggleFilterValue(key, value) {
-            const values = Array.isArray(this.filterDraft[key]) ? [...this.filterDraft[key]] : [];
-            const index = values.indexOf(value);
-            if (index >= 0) values.splice(index, 1);
-            else values.push(value);
-            this.filterDraft[key] = values;
+            if (this.searchPicks) {
+                this.searchPicks = toggleSelectValue({ in: this.searchPicks }, value).in;
+                return;
+            }
+            this.filterDraft[key] = toggleSelectValue(selectDraft(this.filterDraft[key]), value);
         },
         setTextFilter(key, value) { this.filterDraft[key] = value || null; },
         setRangeBound(key, bound, value) {
@@ -1776,6 +1872,14 @@ export default function datagrid(config) {
 
         /** „Zastosuj": zatwierdź draft otwartej kolumny i odśwież widok. */
         applyFilter(key) {
+            const column = this.columnsByKey[key];
+            if (column && column.filter === 'select') {
+                if (!this.canApplyFilter(column)) return;
+                const values = this.filterOptions(column).map((option) => option.value);
+                // After an option search only the checked results stay (Excel), anything else as the draft says.
+                this.filterDraft[key] = selectFilterValue(this.searchPicks ? { in: this.searchPicks } : selectDraft(this.filterDraft[key]), values);
+                this.searchPicks = null;
+            }
             const value = this.filterDraft[key];
             if (this.filterValueEmpty(value)) delete this.columnFilters[key];
             else this.columnFilters[key] = value;
@@ -1828,7 +1932,7 @@ export default function datagrid(config) {
         filterChips() {
             return this.activeFilterKeys().map((key) => {
                 const column = this.columnsByKey[key] || { k: key, t: key };
-                return { key, label: column.t, text: describeFilterValue(column, this.columnFilters[key], this.locale) };
+                return { key, label: column.t, text: describeFilterValue(column, this.columnFilters[key], this.locale, { without: (this.config.i18n || {}).without || 'without' }) };
             });
         },
         clearSearch() {

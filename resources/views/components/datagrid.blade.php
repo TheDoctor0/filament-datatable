@@ -5,6 +5,7 @@
     $config['i18n'] = [
         'exportFailed' => __('filament-datatable::datagrid.export_failed'),
         'sessionExpired' => __('filament-datatable::datagrid.session_expired'),
+        'without' => __('filament-datatable::datagrid.without'),
     ];
 @endphp
 
@@ -368,13 +369,20 @@
 
     {{-- Filter popover --}}
     <div class="ls-pop rg-fpop" x-show="filterColumn" x-cloak :style="filterStyle" @click.outside="filterColumn = null" @keydown.escape.window="filterColumn = null">
+        {{-- Select filter like Excel: everything checked, uncheck what to hide; a search keeps only the checked results. --}}
         <template x-if="filterColumn && filterColumn.filter === 'select'">
             <div>
-                <input type="text" class="ls-fsearch" placeholder="{{ __('filament-datatable::datagrid.search_options') }}" x-model="filterOptionSearch">
+                <input type="text" class="ls-fsearch" placeholder="{{ __('filament-datatable::datagrid.search_options') }}"
+                       :value="filterOptionSearch" @input="setOptionSearch(filterColumn, $event.target.value)">
                 <div class="ls-opts">
+                    <label class="ls-opt rg-opt-all" x-show="visibleFilterValues(filterColumn).length > 0">
+                        <input type="checkbox" class="fi-checkbox-input" :checked="selectAllIs(filterColumn, 'all')"
+                               x-effect="$el.indeterminate = selectAllIs(filterColumn, 'some')" @change="toggleFilterSelectAll(filterColumn)">
+                        <span x-text="filterOptionSearch ? @js(__('filament-datatable::datagrid.select_search_results')) : @js(__('filament-datatable::datagrid.select_all'))"></span>
+                    </label>
                     <template x-for="option in filterOptions(filterColumn)" :key="option.value">
                         <label class="ls-opt" x-show="optionMatches(option)">
-                            <input type="checkbox" class="fi-checkbox-input" :checked="(filterDraft[filterColumn.k] || []).includes(option.value)" @change="toggleFilterValue(filterColumn.k, option.value)">
+                            <input type="checkbox" class="fi-checkbox-input" :checked="optionChecked(filterColumn.k, option.value)" @change="toggleFilterValue(filterColumn.k, option.value)">
                             <span x-text="option.label"></span>
                         </label>
                     </template>
@@ -435,7 +443,7 @@
         </template>
         <div class="ls-actions">
             <button @click="clearFilter(filterColumn.k)">{{ __('filament-datatable::datagrid.clear') }}</button>
-            <button class="ls-apply" @click="applyFilter(filterColumn.k)">{{ __('filament-datatable::datagrid.apply') }}</button>
+            <button class="ls-apply" :disabled="!canApplyFilter(filterColumn)" @click="applyFilter(filterColumn.k)">{{ __('filament-datatable::datagrid.apply') }}</button>
         </div>
         <template x-if="quickFiltersEnabled && filterColumn">
             <button type="button" class="rg-qpin" @click="toggleQuickFilter(filterColumn.k)">
