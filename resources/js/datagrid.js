@@ -466,6 +466,7 @@ export const SETTLE_MS = 120;            // no scroll event for this long = the 
 export const JUMP_ROWS = 400;            // a frame moving more than this many rows is a jump (scrollbar, End key)
 export const MAX_BLOCK_REQUESTS = 2;     // block requests in flight at once
 export const INITIAL_LATENCY_MS = 300;   // block response time assumed until responses are measured
+export const KEY_FOLLOW_ROWS = 3;        // a window move of at most this many rows keeps the rows on screen in their elements
 export const SPEED_WINDOW_MS = 150;      // scroll speed = rows moved over the last this long
 export const PEAK_SPEED_MS = 600;        // requests ahead are kept for the fastest speed of the last this long
 export const HAND_SCROLL_MS = 200;       // a wheel or touch event this recent marks the scroll as by hand (never a jump)
@@ -1138,6 +1139,11 @@ export default function datagrid(config) {
 
         // ---- vertical window (fixed pool recycled on scroll) ----
         firstIndex: 0,
+        // Key of slot 0 in the row pool (key = rowKeyBase + slot). A small scroll moves it with firstIndex, so rows that
+        // stay on screen keep their DOM element and Chrome repaints only the row that came in (recycling every slot made
+        // it repaint the whole table at each row boundary). A bigger move leaves it, so the elements are reused in place
+        // instead of being destroyed and rebuilt.
+        rowKeyBase: 0,
         poolSize: 40,
 
         // ---- horizontal window (column virtualization) ----
@@ -1394,6 +1400,8 @@ export default function datagrid(config) {
             const maxFirst = Math.max(0, this.source.total() - this.poolSize);
             const nextRow = Math.min(maxFirst, Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS));
             if (nextRow !== this.firstIndex) {
+                const moved = nextRow - this.firstIndex;
+                if (Math.abs(moved) <= KEY_FOLLOW_ROWS) this.rowKeyBase += moved;
                 this.firstIndex = nextRow;
                 this.recomputePadding();
                 this.trackScroll(nextRow);

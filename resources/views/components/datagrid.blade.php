@@ -220,8 +220,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {{-- Spacers paint skeleton rows: a fast scroll can show them for a frame before the rows render. --}}
-                    <tr x-ref="topSpacer" class="rg-vspacer"><td :colspan="spacerColspan" style="padding:0;border:0"></td></tr>
+                    <tr x-ref="topSpacer"><td :colspan="spacerColspan" style="padding:0;border:0"></td></tr>
 
                     {{-- Shimmer rows while data loads — aligned to the real (already-visible) columns --}}
                     <template x-for="n in (loading ? 14 : 0)" :key="`sk${n}`">
@@ -236,8 +235,9 @@
                         </tr>
                     </template>
 
-                    {{-- Fixed pool of row slots, keyed by position → DOM nodes are recycled on scroll --}}
-                    <template x-for="(row, slot) in (loading ? [] : windowRows)" :key="slot">
+                    {{-- Pool of row slots. Keys follow the rows on small moves (rows on screen keep their element and pixels)
+                         and stay on jumps (elements are reused in place) — see rowKeyBase. --}}
+                    <template x-for="(row, slot) in (loading ? [] : windowRows)" :key="rowKeyBase + slot">
                         {{-- A row still loading (fast scroll, a jump) shows skeleton bars instead of an empty gap. --}}
                         <tr class="rg-row" x-show="row || slotLoading(row, slot)" @click="row && openRow(row)"
                             :style="rowUrl ? 'cursor:pointer' : ''"
@@ -348,7 +348,7 @@
                         </tr>
                     </template>
 
-                    <tr x-ref="bottomSpacer" class="rg-vspacer"><td :colspan="spacerColspan" style="padding:0;border:0"></td></tr>
+                    <tr x-ref="bottomSpacer"><td :colspan="spacerColspan" style="padding:0;border:0"></td></tr>
                 </tbody>
             </table>
             <div class="rg-empty" x-cloak x-show="!loading && filteredCount === 0">
