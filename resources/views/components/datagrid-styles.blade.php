@@ -173,6 +173,17 @@
             color-mix(in srgb,var(--rg-fg) 24%,transparent) 37%, color-mix(in srgb,var(--rg-fg) 11%,transparent) 63%);
         background-size:400% 100%;animation:rg-shimmer 1.4s ease infinite;}
     @keyframes rg-shimmer{0%{background-position:100% 50%}100%{background-position:0 50%}}
+    /* a scrolled-to row whose block is still loading */
+    .rg-row-loading .rg-td:not(.rg-spacer):not(.rg-check):not(.rg-acts)::after{content:'';display:block;height:12px;border-radius:6px;
+        width:min(70%,140px);background:linear-gradient(90deg, color-mix(in srgb,var(--rg-fg) 11%,transparent) 25%,
+            color-mix(in srgb,var(--rg-fg) 24%,transparent) 37%, color-mix(in srgb,var(--rg-fg) 11%,transparent) 63%);
+        background-size:400% 100%;animation:rg-shimmer 1.4s ease infinite;}
+    .rg-row-loading .rg-td.rg-end::after{margin-left:auto;}
+    /* the spacers above/below the rendered rows look like loading rows (row lines and bars, no animation) */
+    .rg-vspacer > td{position:relative;background:repeating-linear-gradient(to bottom,transparent 0 41px,var(--rg-line) 41px 42px);}
+    .rg-vspacer > td::before{content:'';position:absolute;inset:0 12px;border-radius:6px;
+        background:repeating-linear-gradient(to bottom,transparent 0 15px,color-mix(in srgb,var(--rg-fg) 10%,transparent) 15px 27px,transparent 27px 42px);
+        -webkit-mask:repeating-linear-gradient(to right,#000 0 110px,transparent 110px 150px);mask:repeating-linear-gradient(to right,#000 0 110px,transparent 110px 150px);}
     /* popover / dropdown — funnel filter styled like Filament */
     .ls-pop{position:absolute;z-index:50;background:var(--rg-bg);border:1px solid var(--rg-line);border-radius:10px;
         box-shadow:0 12px 32px rgba(0,0,0,.18);padding:10px;min-width:200px;color:var(--rg-fg);font-size:13px;}

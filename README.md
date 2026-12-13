@@ -318,6 +318,19 @@ grid `POST`s to `dataUrl` (with `X-CSRF-TOKEN` from `csrf`) a JSON body:
 A `select` filter arrives as an array (`IN`) or as `{"not": [...]}` (`NOT IN`; keep rows with an empty value unless
 the empty option is in the list).
 
+The first block of a view sends `"count": true`, later blocks `"count": false`: the endpoint may then skip its COUNT
+queries and return `recordsFiltered: null` (the grid keeps the total it has).
+
+Blocks load by scroll plans, not by every row the scroll passes:
+
+- dragging the scrollbar or jumping (more than 400 rows in a frame) loads nothing on the way; where the user stops
+  (120 ms without scrolling, also while holding the scrollbar still) the visible blocks load, the neighbour after them;
+- a fast wheel or trackpad scroll loads where the window will be when the response arrives (speed × measured response
+  time ahead), then the next block; requests for blocks still ahead are kept;
+- at most two block requests run at once, and requests for blocks no longer wanted (scrolled past, the old direction)
+  are aborted;
+- rows still loading show skeleton bars.
+
 Your endpoint must respond with:
 
 ```json

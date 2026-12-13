@@ -458,17 +458,104 @@ export class ClientRowSource {
     viewIds() { return this.viewRows.map((row) => row.id); } // for export / select-all
 }
 
+/* ------------------------------------------------------------------ *
+ * Server block loading while scrolling                                *
+ * ------------------------------------------------------------------ */
+
+export const SETTLE_MS = 120;            // no scroll event for this long = the user stopped
+export const JUMP_ROWS = 400;            // a frame moving more than this many rows is a jump (scrollbar, End key)
+export const MAX_BLOCK_REQUESTS = 2;     // block requests in flight at once
+export const INITIAL_LATENCY_MS = 300;   // block response time assumed until responses are measured
+export const SPEED_WINDOW_MS = 150;      // scroll speed = rows moved over the last this long
+export const PEAK_SPEED_MS = 600;        // requests ahead are kept for the fastest speed of the last this long
+export const HAND_SCROLL_MS = 200;       // a wheel or touch event this recent marks the scroll as by hand (never a jump)
+export const LATENCY_SMOOTHING = 0.3;    // weight of the newest response time in the average
+
 /**
- * ServerRowSource: keeps only the visible window in memory; the backend does the
- * filtering/sorting/paging (DataTables-style protocol). Wired up in Stage C — the endpoints
- * it calls are added there. The grid talks to it through the exact same rowAt/total/setView API.
+ * Blocks a scroll plan wants, most important first. `mode`:
+ *  - 'jump': nothing — the user is not reading the rows flying past (scrollbar drag, a big jump);
+ *  - 'moving': where the window will be when a response arrives (it moves speed × latency rows meanwhile), then one
+ *    block further; at reading speed that is the visible blocks and the next one in the scroll direction;
+ *  - 'settled': the visible blocks; once they are loaded, the neighbour within half a block of the window's edge.
+ *
+ * @param {{first:number, count:number, speed:number, direction:number, mode:string}} plan  speed in rows/s
+ * @param {{blockSize:number, total:number, latencyMs:number, loaded:(block:number)=>boolean}} context
+ * @returns {number[]}
+ */
+export function plannedBlocks(plan, { blockSize, total, latencyMs, loaded }) {
+    if (plan.mode === 'jump' || total <= 0) return [];
+    const count = Math.max(1, plan.count);
+    const lastBlockIndex = Math.floor((total - 1) / blockSize);
+    const blocksOf = (fromRow, toRow) => {
+        const from = Math.floor(Math.max(0, Math.min(fromRow, toRow)) / blockSize);
+        const to = Math.min(lastBlockIndex, Math.floor(Math.max(0, Math.max(fromRow, toRow)) / blockSize));
+        const blocks = [];
+        for (let block = from; block <= to; block++) blocks.push(block);
+        return blocks;
+    };
+    const visible = blocksOf(plan.first, Math.min(total - 1, plan.first + count - 1));
+
+    const margin = Math.floor(blockSize / 2);
+    if (plan.mode === 'moving') {
+        const forward = plan.direction >= 0;
+        const shift = Math.ceil((plan.speed * latencyMs) / 1000); // rows the window moves before a response
+        const arrivalFirst = plan.first + (forward ? shift : -shift);
+        const arrivalLast = arrivalFirst + count - 1;
+        // Where the window will be, plus half a block in the scroll direction (the next block only near its edge).
+        const landing = forward ? blocksOf(arrivalFirst, arrivalLast + margin) : blocksOf(arrivalFirst - margin, arrivalLast).reverse();
+        // Visible blocks first while the window is still on them when the response comes.
+        return [...new Set([...visible.filter((block) => landing.includes(block)), ...landing])];
+    }
+
+    // Settled: the visible blocks first; the neighbour only after them, so a snap costs one or two requests.
+    if (visible.some((block) => !loaded(block))) return visible;
+    const lastRow = Math.min(total - 1, plan.first + count - 1);
+    const neighbours = [Math.floor((lastRow + margin) / blockSize), Math.floor((plan.first - margin) / blockSize)];
+    return [...visible, ...neighbours.filter((block) => block >= 0 && block <= lastBlockIndex && !visible.includes(block))];
+}
+
+/**
+ * Whether a block request in flight is still worth its response:
+ *  - 'moving': every block between the current window and where it may be when the response comes, at the peak speed
+ *    of the last moments (`plan.peakSpeed`, so a jittery speed estimate does not cancel and re-request), plus a block;
+ *  - 'settled': the window's blocks and their direct neighbours (a slow scroll pausing between wheel steps);
+ *  - 'jump': only the wanted blocks (none).
+ */
+export function keepsBlock(block, plan, wanted, { blockSize, latencyMs }) {
+    if (wanted.includes(block)) return true;
+    const windowLast = plan.first + Math.max(1, plan.count) - 1;
+    const firstBlock = Math.floor(plan.first / blockSize);
+    const lastBlock = Math.floor(windowLast / blockSize);
+    if (plan.mode === 'settled') return block >= firstBlock - 1 && block <= lastBlock + 1;
+    if (plan.mode !== 'moving') return false;
+    const shift = Math.ceil((Math.max(plan.speed, plan.peakSpeed || 0) * latencyMs) / 1000) + blockSize;
+    const blockFirst = block * blockSize;
+    const blockLast = blockFirst + blockSize - 1;
+    return plan.direction >= 0
+        ? blockLast >= plan.first && blockFirst <= windowLast + shift
+        : blockFirst <= windowLast && blockLast >= plan.first - shift;
+}
+
+/**
+ * ServerRowSource: keeps only the visible window in memory; the backend does the filtering/sorting/paging
+ * (DataTables-style protocol). The grid talks to it through the same rowAt/total/setView API as ClientRowSource.
+ *
+ * Which blocks load is decided by scroll plans from the grid (planWindow, see plannedBlocks): a scrollbar snap loads
+ * only where it lands, a fast scroll loads where the window will be when the response arrives, and requests that can
+ * no longer help are cancelled (keepsBlock; at most MAX_BLOCK_REQUESTS in flight). Without a plan (a resize, a tree change), a row asked for from a missing
+ * block plans the asked rows as 'settled'.
  */
 export class ServerRowSource {
     constructor(config) {
         this.config = config;
         this.blockSize = config.blockSize || 200;
         this.blocks = new Map();     // blockIndex → row[]
-        this.pending = new Set();    // blockIndexes being fetched
+        this.inFlight = new Map();   // blockIndex → AbortController of its request
+        this.latencyMs = INITIAL_LATENCY_MS;
+        this.plan = null;            // latest scroll plan
+        this.planAt = 0;             // when it came (ms)
+        this.asked = null;           // {first, last} rows asked for from missing blocks since the last fallback plan
+        this.askTimer = null;
         this.filteredTotal = 0;
         this.draw = 0;
         this.generation = 0;         // bumped on each setView; stale responses are dropped
@@ -486,8 +573,9 @@ export class ServerRowSource {
         this.query = query;
         const gen = ++this.generation;
         this.blocks.clear();
-        this.pending.clear();
-        const payload = await this.request(0, this.blockSize);
+        this.cancelLoading();
+        this.plan = null;
+        const payload = await this.request(0, this.blockSize, null, true);
         // View changed while this request was in flight — drop it so a slow, stale
         // response can never clobber block 0 (the blank-top-rows bug).
         if (gen !== this.generation) return this.filteredTotal;
@@ -496,40 +584,92 @@ export class ServerRowSource {
         return this.filteredTotal;
     }
 
+    cancelLoading() {
+        for (const controller of this.inFlight.values()) controller.abort();
+        this.inFlight.clear();
+        clearTimeout(this.askTimer);
+        this.askTimer = null;
+        this.asked = null;
+    }
+
     rowAt(index) {
         const blockIndex = Math.floor(index / this.blockSize);
         const block = this.blocks.get(blockIndex);
         if (block) return block[index % this.blockSize];
-        this.ensureBlock(blockIndex);
-        return undefined; // placeholder until the block arrives
+        this.noteAsked(index);
+        return undefined; // placeholder (skeleton row) until the block arrives
     }
 
-    ensureBlock(blockIndex) {
-        if (this.blocks.has(blockIndex) || this.pending.has(blockIndex)) return;
+    /** A missing row asked for while no scroll plan is recent: plan the asked rows as 'settled' right after. */
+    noteAsked(index) {
+        if (Date.now() - this.planAt < SETTLE_MS) return; // scrolling: the grid's plans decide
+        this.asked = this.asked ? { first: Math.min(this.asked.first, index), last: Math.max(this.asked.last, index) } : { first: index, last: index };
+        if (this.askTimer) return;
+        this.askTimer = setTimeout(() => {
+            this.askTimer = null;
+            const asked = this.asked;
+            this.asked = null;
+            if (asked && Date.now() - this.planAt >= SETTLE_MS) {
+                this.applyPlan({ first: asked.first, count: asked.last - asked.first + 1, speed: 0, direction: 1, mode: 'settled' });
+            }
+        }, 0);
+    }
+
+    /** A scroll plan from the grid: {first, count, speed (rows/s), direction (±1), mode}. */
+    planWindow(plan) {
+        const now = Date.now();
+        this.planAt = now;
+        // Peak speed over the last PEAK_SPEED_MS, for keepsBlock.
+        this.speeds = (this.speeds || []).filter((entry) => now - entry.at <= PEAK_SPEED_MS);
+        if (plan.mode === 'moving') this.speeds.push({ at: now, speed: plan.speed, direction: plan.direction });
+        const sameWay = this.speeds.filter((entry) => entry.direction === plan.direction);
+        this.applyPlan({ ...plan, peakSpeed: Math.max(0, ...sameWay.map((entry) => entry.speed)) });
+    }
+
+    applyPlan(plan) {
+        this.plan = plan;
+        const context = { blockSize: this.blockSize, total: this.filteredTotal, latencyMs: this.latencyMs, loaded: (block) => this.blocks.has(block) };
+        const wanted = plannedBlocks(plan, context);
+        // Cancel what can no longer help: scrolled past, ahead in the old direction, or away from where a jump landed.
+        for (const [block, controller] of this.inFlight) {
+            if (!keepsBlock(block, plan, wanted, context)) { controller.abort(); this.inFlight.delete(block); }
+        }
+        for (const block of wanted) {
+            if (this.inFlight.size >= MAX_BLOCK_REQUESTS) break;
+            if (!this.blocks.has(block) && !this.inFlight.has(block)) this.fetchBlock(block);
+        }
+    }
+
+    /** Re-applies the latest plan once a block arrives: more of it may wait for a free slot, or the neighbour. */
+    replan() {
+        if (this.plan) this.applyPlan(this.plan);
+    }
+
+    fetchBlock(blockIndex) {
         const gen = this.generation;
-        this.pending.add(blockIndex);
-        this.request(blockIndex * this.blockSize, this.blockSize).then((payload) => {
+        const controller = new AbortController();
+        const startedAt = Date.now();
+        this.inFlight.set(blockIndex, controller);
+        this.request(blockIndex * this.blockSize, this.blockSize, controller.signal).then((payload) => {
             // Belongs to a superseded view — discard (do not write stale rows).
             if (gen !== this.generation) return;
-            this.pending.delete(blockIndex);
-            this.filteredTotal = payload.filtered;
+            this.inFlight.delete(blockIndex);
+            this.latencyMs = this.latencyMs * (1 - LATENCY_SMOOTHING) + (Date.now() - startedAt) * LATENCY_SMOOTHING;
+            if (payload.filtered != null) this.filteredTotal = payload.filtered;
             this.blocks.set(blockIndex, payload.rows);
             this.onWindowLoaded();
+            this.replan();
+        }).catch(() => {
+            // Cancelled (no longer wanted) or failed: a later plan asks for it again if it is still wanted.
+            if (this.inFlight.get(blockIndex) === controller) this.inFlight.delete(blockIndex);
         });
     }
 
     /**
-     * Loads the neighbouring block before the window reaches it (within half a block of either edge), so scrolling
-     * on shows rows instead of empty slots while the request is in flight.
+     * One block request. Only the first block of a view (`withCount`) asks the server for the totals; later blocks
+     * send `count: false`, so a backend may skip the COUNT queries (`recordsFiltered` then stays as it was).
      */
-    prefetchAround(first, count) {
-        const margin = Math.floor(this.blockSize / 2);
-        for (const index of [first - margin, first + count + margin]) {
-            if (index >= 0 && index < this.filteredTotal) this.ensureBlock(Math.floor(index / this.blockSize));
-        }
-    }
-
-    async request(start, length) {
+    async request(start, length, signal = null, withCount = false) {
         this.draw += 1;
         const draw = this.draw;
         const body = {
@@ -539,17 +679,19 @@ export class ServerRowSource {
             search: this.query.searchQuery || '',
             sort: this.query.sort || {},
             filters: this.query.columnFilters || {},
+            count: withCount,
         };
         const response = await fetch(this.config.dataUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': this.config.csrf },
             body: JSON.stringify(body),
+            signal,
         });
         const data = await response.json();
-        // Staleness is handled by the generation token in setView/ensureBlock, which
+        // Staleness is handled by the generation token in setView/fetchBlock, which
         // drops the whole response — so rows are always returned as-is here.
         for (const row of data.rows) row._search = '';
-        return { rows: data.rows, filtered: data.recordsFiltered };
+        return { rows: data.rows, filtered: data.recordsFiltered ?? null };
     }
 
     total() { return this.filteredTotal; }
@@ -606,6 +748,26 @@ export class TreeRowSource {
         let extra = 0;
         for (const segment of this.segments) extra += segment.flat.length;
         return this.inner.total() + extra;
+    }
+
+    /** Top-level row index of a visual index (a child row counts as its top-level row). */
+    topIndexAt(index) {
+        let offset = 0;
+        for (const segment of this.segments) {
+            const topPosition = segment.topIndex + offset;
+            if (index <= topPosition) break;
+            if (index <= topPosition + segment.flat.length) return segment.topIndex;
+            offset += segment.flat.length;
+        }
+        return index - offset;
+    }
+
+    /** Scroll plans are in visual rows; the server pages top-level rows. */
+    planWindow(plan) {
+        if (!this.inner.planWindow) return;
+        const first = this.topIndexAt(plan.first);
+        const last = this.topIndexAt(plan.first + Math.max(1, plan.count) - 1);
+        this.inner.planWindow({ ...plan, first, count: last - first + 1 });
     }
 
     rowAt(index) {
@@ -993,6 +1155,8 @@ export default function datagrid(config) {
         _measureCtx: null,
         _lastResizeDown: null,  // {key, at} of the previous pointerdown on a resize handle
         _lastScrollLeft: -1,
+        // Scroll tracking for server block plans (planScroll); outside Alpine's reactivity.
+        _scrollTracker: markNonReactive({ samples: [], frame: 0, settleTimer: null, dragging: false, direction: 1, plannedIndex: null, wheelAt: 0 }),
         _windowSignature: '',
 
         // ---- popovers / dropdowns ----
@@ -1075,6 +1239,23 @@ export default function datagrid(config) {
         attachScrollListener() {
             const scroller = this.$refs.scroller;
             if (scroller) scroller.addEventListener('scroll', () => this.onScroll(), { passive: true });
+            if (scroller) {
+                // A pointer held on the vertical scrollbar: the user drags or scrubs, rows load where they stop.
+                const tracker = this._scrollTracker;
+                scroller.addEventListener('pointerdown', (event) => {
+                    if (event.offsetX >= scroller.clientWidth) tracker.dragging = true;
+                });
+                const release = () => {
+                    if (!tracker.dragging) return;
+                    tracker.dragging = false;
+                    this.planScroll('settled');
+                };
+                for (const type of ['pointerup', 'pointercancel', 'mouseup', 'blur']) window.addEventListener(type, release);
+                // Wheel and touch scrolls are never jumps, however far a late frame moves.
+                const scrolledByHand = () => { tracker.dragging = false; tracker.wheelAt = performance.now(); };
+                scroller.addEventListener('wheel', scrolledByHand, { passive: true });
+                scroller.addEventListener('touchmove', scrolledByHand, { passive: true });
+            }
             // Fixed popovers follow the page: the column picker stays under its button, a cell dropdown closes.
             window.addEventListener('scroll', (event) => {
                 if (this.columnMenuOpen) this.placeColumnMenu();
@@ -1215,7 +1396,7 @@ export default function datagrid(config) {
             if (nextRow !== this.firstIndex) {
                 this.firstIndex = nextRow;
                 this.recomputePadding();
-                if (this.source.prefetchAround) this.source.prefetchAround(nextRow, this.poolSize);
+                this.trackScroll(nextRow);
             }
             if (scrollLeft !== this._lastScrollLeft) {
                 this._lastScrollLeft = scrollLeft;
@@ -1223,6 +1404,53 @@ export default function datagrid(config) {
                 if (scrolled !== this.scrolledX) this.scrolledX = scrolled;
                 this.recomputeColumnWindow();
             }
+        },
+
+        /* ------------------------- server block plans ------------------------- */
+
+        /** Records a window move and plans block loading: once per animation frame while moving, 'settled' after. */
+        trackScroll(index) {
+            if (!this.source.planWindow) return;
+            const tracker = this._scrollTracker;
+            const now = performance.now();
+            tracker.samples.push({ at: now, index });
+            while (tracker.samples.length > 2 && now - tracker.samples[0].at > SPEED_WINDOW_MS) tracker.samples.shift();
+            if (!tracker.frame) tracker.frame = requestAnimationFrame(() => { tracker.frame = 0; this.planScroll(); });
+            clearTimeout(tracker.settleTimer);
+            tracker.settleTimer = setTimeout(() => this.planScroll('settled'), SETTLE_MS);
+        },
+        /**
+         * Tells the server source what to load: 'jump' while the scrollbar is dragged or a frame moves more than
+         * JUMP_ROWS without a wheel or touch scroll (End key, a click on the track), 'moving' with the speed and
+         * direction otherwise, 'settled' once the user stops.
+         */
+        planScroll(settled = null) {
+            if (!this.source.planWindow) return;
+            const tracker = this._scrollTracker;
+            const samples = tracker.samples;
+            let speed = 0;
+            if (samples.length > 1) {
+                const seconds = (samples[samples.length - 1].at - samples[0].at) / 1000;
+                const moved = samples[samples.length - 1].index - samples[0].index;
+                if (moved !== 0) tracker.direction = Math.sign(moved);
+                speed = seconds > 0 ? Math.abs(moved) / seconds : 0;
+            }
+            const step = tracker.plannedIndex === null ? 0 : Math.abs(this.firstIndex - tracker.plannedIndex);
+            tracker.plannedIndex = this.firstIndex;
+            let mode = 'moving';
+            if (settled) {
+                mode = 'settled';
+                tracker.samples = [];
+                speed = 0;
+            } else if (tracker.dragging || (step > JUMP_ROWS && performance.now() - tracker.wheelAt > HAND_SCROLL_MS)) {
+                mode = 'jump';
+            }
+            this.source.planWindow({ first: this.firstIndex, count: this.poolSize, speed, direction: tracker.direction, mode });
+        },
+        /** A slot whose row is not loaded yet but exists: shown as a skeleton row. */
+        slotLoading(row, slot) {
+            this.rowsRevision;
+            return !row && this.source && this.firstIndex + slot < this.source.total();
         },
 
         /* ------------------------- search ------------------------- */

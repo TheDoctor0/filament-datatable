@@ -220,7 +220,8 @@
                     </tr>
                 </thead>
                 <tbody>
-                    <tr x-ref="topSpacer"><td :colspan="spacerColspan" style="padding:0;border:0"></td></tr>
+                    {{-- Spacers paint skeleton rows: a fast scroll can show them for a frame before the rows render. --}}
+                    <tr x-ref="topSpacer" class="rg-vspacer"><td :colspan="spacerColspan" style="padding:0;border:0"></td></tr>
 
                     {{-- Shimmer rows while data loads — aligned to the real (already-visible) columns --}}
                     <template x-for="n in (loading ? 14 : 0)" :key="`sk${n}`">
@@ -237,9 +238,10 @@
 
                     {{-- Fixed pool of row slots, keyed by position → DOM nodes are recycled on scroll --}}
                     <template x-for="(row, slot) in (loading ? [] : windowRows)" :key="slot">
-                        <tr class="rg-row" x-show="row" @click="openRow(row)"
+                        {{-- A row still loading (fast scroll, a jump) shows skeleton bars instead of an empty gap. --}}
+                        <tr class="rg-row" x-show="row || slotLoading(row, slot)" @click="row && openRow(row)"
                             :style="rowUrl ? 'cursor:pointer' : ''"
-                            :class="[row && isRowSelected(row.id) && 'rg-selected', rowHighlightClass(row), treeRowClass(row)]">
+                            :class="[row && isRowSelected(row.id) && 'rg-selected', rowHighlightClass(row), treeRowClass(row), !row && 'rg-row-loading']">
                             <template x-if="selectable">
                                 <td class="rg-td rg-check rg-stick" style="left:0" @click.stop>
                                     <input type="checkbox" class="fi-checkbox-input" :checked="row && isRowSelected(row.id)" :disabled="allFiltered" @change="row && toggleRowSelection(row.id)">
@@ -346,7 +348,7 @@
                         </tr>
                     </template>
 
-                    <tr x-ref="bottomSpacer"><td :colspan="spacerColspan" style="padding:0;border:0"></td></tr>
+                    <tr x-ref="bottomSpacer" class="rg-vspacer"><td :colspan="spacerColspan" style="padding:0;border:0"></td></tr>
                 </tbody>
             </table>
             <div class="rg-empty" x-cloak x-show="!loading && filteredCount === 0">
