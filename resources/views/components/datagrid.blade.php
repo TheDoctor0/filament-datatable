@@ -399,6 +399,13 @@
                         </label>
                     </template>
                 </div>
+                <div class="rg-opt-note" x-show="optionsNote(filterColumn)" role="status"
+                     x-text="({
+                         partial: @js(__('filament-datatable::datagrid.options_partial')),
+                         more: @js(__('filament-datatable::datagrid.options_more')),
+                         searching: @js(__('filament-datatable::datagrid.options_searching')),
+                         nothing: @js(__('filament-datatable::datagrid.options_nothing')),
+                     })[optionsNote(filterColumn)] || ''"></div>
             </div>
         </template>
         <template x-if="filterColumn && filterColumn.filter === 'num'">

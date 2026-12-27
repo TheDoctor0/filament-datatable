@@ -212,6 +212,9 @@ export function selectAllState(draft, values) {
     return checked === 0 ? 'none' : 'some';
 }
 
+/** Pause in typing (ms) after which the option search asks the backend. */
+export const OPTION_SEARCH_DELAY = 250;
+
 /**
  * Filter value a select draft applies: null = no filter (everything checked), an array = only these,
  * `{not: [...]}` = every value but these, so values that appear later stay visible. `values` = the column's options.
@@ -1192,6 +1195,10 @@ export default function datagrid(config) {
         _distinctCache: {},
         serverSummary: null,      // {count, sums} — tryb serwerowy
         _serverOptions: {},       // field → distinct values (tryb serwerowy)
+        _partialOptions: {},      // field → true when the backend sent only the first of many values (`more: true`)
+        _foundOptions: null,      // server search in such a list: {field, text, values, more}
+        _optionLabels: {},        // field → {value: label} of options found by a server search and maybe checked
+        _optionSearchTimer: null,
         tree: config.tree || null,   // {column, childrenUrl, indent?}
         treeRevision: 0,          // bumped on expand/collapse so tree-dependent bindings re-evaluate
         rowsRevision: 0,          // bumped when the (non-reactive) source's rows change: new view, block arrived
@@ -2001,8 +2008,10 @@ export default function datagrid(config) {
         },
         /** Open the filter popover for a column under an anchor rect (header funnel, bar pill, chip). */
         openFilterAt(column, rect) {
+            clearTimeout(this._optionSearchTimer);
             this.filterOptionSearch = '';
             this.searchPicks = null;
+            this._foundOptions = null;
             this.filterColumn = this.columnsByKey[column.k] || column;
             // Seed draft z zatwierdzonej wartości (głęboka kopia), bez dotykania columnFilters.
             const current = this.columnFilters[column.k];
@@ -2031,6 +2040,7 @@ export default function datagrid(config) {
             return !!draft && Array.isArray(draft.in) && draft.in.includes(value);
         },
         optionMatches(option) {
+            if (this.searchesOnServer(this.filterColumn)) return true;   // the backend chose them
             return !this.filterOptionSearch || String(option.label).toLowerCase().includes(this.filterOptionSearch.toLowerCase());
         },
         /** Tryb serwerowy: opcje filtra select pobierane leniwie z backendu. */
@@ -2038,10 +2048,49 @@ export default function datagrid(config) {
             if (this._serverOptions[field] || !this.config.optionsUrl) return;
             fetch(this.config.optionsUrl + '?col=' + encodeURIComponent(field), { headers: { Accept: 'application/json' } })
                 .then((r) => r.json())
-                .then((data) => { this._serverOptions = { ...this._serverOptions, [field]: data.values || [] }; });
+                .then((data) => {
+                    this._partialOptions = { ...this._partialOptions, [field]: data.more === true };
+                    this._serverOptions = { ...this._serverOptions, [field]: data.values || [] };
+                });
+        },
+        /** The option search asks the backend, because the browser has only the first of many values. */
+        searchesOnServer(column) {
+            return !!column && column.filter === 'select' && !!this._partialOptions[column.k] && this.filterOptionSearch.trim() !== '';
+        },
+        /** Ask the backend for the options matching the typed text; an answer to an older text is dropped. */
+        searchServerOptions(column, text) {
+            const url = `${this.config.optionsUrl}?col=${encodeURIComponent(column.k)}&search=${encodeURIComponent(text.trim())}`;
+            return fetch(url, { headers: { Accept: 'application/json' } })
+                .then((r) => r.json())
+                .catch(() => ({}))
+                .then((data) => {
+                    if (!this.filterColumn || this.filterColumn.k !== column.k || this.filterOptionSearch !== text) return;
+                    this._foundOptions = { field: column.k, text, values: data.values || [], more: data.more === true };
+                    const found = this.filterOptions(column);
+                    this._optionLabels[column.k] = { ...this._optionLabels[column.k], ...Object.fromEntries(found.map((option) => [option.value, option.label])) };
+                    this.searchPicks = found.map((option) => option.value);
+                });
+        },
+        /** The answer for the typed text, null while it is on its way. */
+        foundOptionsOf(column) {
+            const found = this._foundOptions;
+            return found && found.field === column.k && found.text === this.filterOptionSearch ? found : null;
+        },
+        /** Line under a select filter's options: 'searching', 'nothing', 'more' (matches left out), 'partial' (values left out) or null. */
+        optionsNote(column) {
+            if (!column || column.filter !== 'select') return null;
+            if (!this.searchesOnServer(column)) return this._partialOptions[column.k] ? 'partial' : null;
+            const found = this.foundOptionsOf(column);
+            if (!found) return 'searching';
+            if (found.values.length === 0) return 'nothing';
+            return found.more ? 'more' : null;
         },
         distinctFor(field) {
-            if (this.config.server) return this._serverOptions[field] || [];
+            if (this.config.server) {
+                const column = this.filterColumn;
+                if (column && column.k === field && this.searchesOnServer(column)) return this.foundOptionsOf(column)?.values || [];
+                return this._serverOptions[field] || [];
+            }
             if (!this._distinctCache[field]) {
                 const rows = (this.source && this.source.loadedRows()) || [];
                 const column = this.columnsByKey[field];
@@ -2058,9 +2107,22 @@ export default function datagrid(config) {
                 : { value: String(item), label: label(item) });
             // As in Excel, „(puste)” closes a select list.
             const emptyValue = this.config.emptyFilterValue ?? '__EMPTY__';
-            return column.filter === 'select'
-                ? [...options.filter((option) => option.value !== emptyValue), ...options.filter((option) => option.value === emptyValue)]
-                : options;
+            if (column.filter !== 'select') return options;
+            return [
+                ...this.chosenElsewhere(column, options),
+                ...options.filter((option) => option.value !== emptyValue),
+                ...options.filter((option) => option.value === emptyValue),
+            ];
+        },
+        /** Values of the filter that a partial list does not have: without them nobody could see or uncheck them. */
+        chosenElsewhere(column, options) {
+            if (!this._partialOptions[column.k] || this.searchesOnServer(column)) return [];
+            const draft = selectDraft(this.filterDraft[column.k]);
+            const listed = new Set(options.map((option) => option.value));
+            const labels = this._optionLabels[column.k] || {};
+            return (draft.in || draft.not)
+                .filter((value) => !listed.has(value))
+                .map((value) => ({ value, label: labels[value] ?? valueLabel(column, value) }));
         },
         /** Values of the open select filter's options that match the option search. */
         visibleFilterValues(column) {
@@ -2069,6 +2131,12 @@ export default function datagrid(config) {
         /** Option search typed: like Excel, every matching value starts checked and Apply keeps only the checked ones. */
         setOptionSearch(column, text) {
             this.filterOptionSearch = text;
+            clearTimeout(this._optionSearchTimer);
+            if (this.searchesOnServer(column)) {
+                this.searchPicks = [];   // Apply waits for the answer
+                this._optionSearchTimer = setTimeout(() => this.searchServerOptions(column, text), OPTION_SEARCH_DELAY);
+                return;
+            }
             this.searchPicks = text ? this.visibleFilterValues(column) : null;
         },
         /** Draft of a select filter, `{in}` or `{not}` (selectDraft). */
@@ -2135,7 +2203,8 @@ export default function datagrid(config) {
             const column = this.columnsByKey[key];
             if (column && column.filter === 'select') {
                 if (!this.canApplyFilter(column)) return;
-                const values = this.filterOptions(column).map((option) => option.value);
+                // A partial list cannot tell that everything is checked, so it never lifts the filter.
+                const values = this._partialOptions[key] ? [] : this.filterOptions(column).map((option) => option.value);
                 // After an option search only the checked results stay (Excel), anything else as the draft says.
                 this.filterDraft[key] = selectFilterValue(this.searchPicks ? { in: this.searchPicks } : selectDraft(this.filterDraft[key]), values);
                 this.searchPicks = null;

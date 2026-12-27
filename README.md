@@ -345,6 +345,11 @@ Your endpoint must respond with:
 grid requests further blocks (`start` advancing by `length`) as the viewport scrolls. In server mode
 `preFilter`, `select` filter options and `summary` sums are the backend's responsibility.
 
+The options of a `select` filter come from `GET optionsUrl?col=<key>` as `{ "values": [...] }`, each value a scalar or
+`{value, label}`. A column with too many values can send only the first ones with `"more": true`. The option search of
+that column then asks `GET optionsUrl?col=<key>&search=<text>` (250 ms after the last key), which answers in the same
+shape with the matching values; `"more": true` there tells the user that some matches are left out.
+
 ## Tree rows
 
 With `tree` set, rows returned by the row source are the top level of a tree. Each row carries:

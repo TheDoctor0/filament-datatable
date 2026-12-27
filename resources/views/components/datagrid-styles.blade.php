@@ -205,6 +205,7 @@
         border:1px solid var(--rg-line);background:var(--rg-bg);color:var(--rg-fg);}
     .ls-actions .ls-apply{background:var(--rg-primary);color:#fff;border-color:var(--rg-primary);}
     .ls-actions .ls-apply:disabled{opacity:.45;cursor:not-allowed;}
+    .rg-opt-note{font-size:12px;line-height:1.35;color:var(--rg-muted);margin:4px 0 6px;}
     .ls-opts .rg-opt-all{font-weight:600;border-bottom:1px solid var(--rg-line);margin-bottom:3px;padding-bottom:6px;}
     .ls-pop input[type=text]:focus,.ls-pop input[type=number]:focus{outline:2px solid color-mix(in srgb,var(--rg-primary) 40%,transparent);outline-offset:0;}
 
