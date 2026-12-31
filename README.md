@@ -165,7 +165,7 @@ notification instead of downloading the error page.
 | `defaultFilters`     | `{key: value}`    | Column filters the grid starts with when there is neither URL state nor remembered state, in the `columnFilters` shape, e.g. `['aktywny' => ['1']]` for a `select` filter. They show as ordinary active filters and can be removed (with `rememberState` the removal is remembered). |
 | `sharedSearchKey`    | string            | `localStorage` key whose search text is shared by every grid with the same key (e.g. `'ls-search'` on related lists). It replaces the grid's own remembered search on load unless the URL has a search; filters and sort stay per grid. |
 | `tree`               | `{column, childrenUrl, indent?}` | Tree mode (see below). `column` is the key of the column that gets the expand chevron and indent; `indent` is px per level (default `18`). Disables selection. |
-| `urlState`           | `true` \| `{prefix}` | Mirror search (`q`), sort (`sort=key:dir`) and column filters (`f`, JSON) in the query string. `prefix` namespaces the params when a page has several grids. |
+| `urlState`           | `true` \| `{prefix}` | Mirror search, sort and column filters in the query string, in the structure of Filament's tables (see below). `prefix` namespaces the params when a page has several grids. |
 | `frozen`             | `string[]`        | Column keys pinned to the left by default. Pinned columns stay visible (sticky) while scrolling sideways; users pin/unpin any column in the column picker. Persisted with the layout. |
 | `height`             | number            | Fixed scroller height (px). By default the grid fills the viewport: the scroller is sized so the toolbar, quick-filter / bulk bars and footer end at the bottom of the page, and it re-fits when a bar appears or the window resizes (never below 280 px). |
 | `actionsIconOnly`    | bool              | Render row actions as icon buttons (tinted background and border in the action's colour) with the label in a tooltip. Actions need an `icon`. Defaults to `false`. |
@@ -174,9 +174,9 @@ notification instead of downloading the error page.
 | `resizable`          | bool              | Users can drag a header's right edge to resize a column (double-click = back to auto-fit). Widths are persisted with the layout. Defaults to `true`. |
 | `compactHeaders`     | bool              | Size columns by their content, not their header: long labels are truncated with an ellipsis (full text in the tooltip). Defaults to `false`. |
 | `quickFilters`       | `string[]`        | Enables the quick-filter bar with these columns as default pills. Users add any filterable column ("Add filter") or remove pills; the set is persisted with the layout. |
-| `filterChips`        | bool              | Show one removable chip per active filter (and the search) next to the search box, plus "Clear filters", instead of the single summary badge. Clicking a chip reopens its filter. |
+| `filterChips`        | bool              | Show one removable chip per active filter (and the search) next to the search box, plus "Clear filters", instead of the single summary badge. Clicking a chip reopens its filter. Values are named as in the option list of the filter; in server mode that list is fetched on load when a restored filter needs it. |
 | `bulkExport`         | `string[]`        | Built-in "Export selected" buttons on the bulk bar, e.g. `['xlsx', 'csv']`. Implies `selectable`. Exports only the checked rows, in view order. |
-| `emptyFilterValue`   | string            | Option value of the „(empty)” choice in `select` lists, shown last as in Excel. Defaults to `__EMPTY__`. |
+| `emptyFilterValue`   | string            | Option value of the „(empty)” choice in `select` lists, always the first option. Defaults to `__empty` as in Filament's relationship filters (`__EMPTY__` before 1.12). |
 | `numValueList`       | bool              | `num` filters also offer a pick-list of the column's values (ANDed with the range). Defaults to `true`; per column `valueList: false` turns it off. |
 | `numValueListMax`    | number            | Hide the num pick-list when a column has more distinct values than this. Defaults to `500`. |
 
@@ -375,15 +375,32 @@ with `edit: '<field>'` and `when`.
 ## URL state
 
 With `urlState: true` the grid writes its search, column filters and sort into the page URL through
-`history.replaceState` (no new history entries) and reads them back on load:
+`history.replaceState` (no new history entries) and reads them back on load. The params are the ones of
+Filament's tables:
 
 ```
-/admin/orders?q=acme&sort=total:desc&f={"status":["open"],"total":{"min":"100"}}
+/admin/orders?search=acme&sort=total:desc&filters[status][values][0]=open&filters[total][min]=100
+```
+
+| Filter             | In the URL |
+| ------------------ | ---------- |
+| `text`             | `filters[name][value]=acme` |
+| `select`           | `filters[status][values][0]=open`, or `filters[status][not][0]=open` for every value but these |
+| `num`              | `filters[total][min]=1`, `filters[total][max]=5`, picked values `filters[total][values][0]=3` |
+| `date`, `datetime` | `filters[created_at][od]=2026-01-01`, `filters[created_at][do]=2026-01-31` |
+
+So a link to a filtered grid is built like one to a Filament table:
+
+```php
+OrderGrid::getUrl(['filters' => ['status' => ['values' => ['open']]], 'sort' => 'total:desc']);
 ```
 
 A sort equal to the configured default and empty filters are left out. Unknown columns, columns without a
-filter and wrongly shaped values are ignored, so stale or hand-edited links never break the grid. The
-column layout stays in `localStorage`.
+filter and wrongly shaped values are ignored, so stale or hand-edited links never break the grid. A state
+that would make the URL longer than web servers accept (8 kB) is not written; a reload then restores it from
+the remembered state. The column layout stays in `localStorage`.
+
+Links and remembered states from before 1.12 (`q` and JSON in `f`) still open.
 
 ## Remembered state and default filters
 

@@ -20,21 +20,21 @@ test('state key is derived from the layout storage key', () => {
 });
 
 test('URL state wins over the saved state and the default filters', () => {
-    const url = parseGridState('f=%7B%22aktywny%22%3A%5B%220%22%5D%7D', COLUMNS);
-    const saved = parseGridState('q=auchan', COLUMNS);
+    const url = parseGridState('filters[aktywny][values][0]=0', COLUMNS);
+    const saved = parseGridState('search=auchan', COLUMNS);
     const result = initialGridState(url, saved, { aktywny: ['1'] });
     assert.equal(result.from, 'url');
     assert.deepEqual(result.state, { columnFilters: { aktywny: ['0'] } });
 });
 
 test('any grid param in the URL counts as URL state', () => {
-    const result = initialGridState(parseGridState('q=abc', COLUMNS), parseGridState('f=%7B%7D', COLUMNS), { aktywny: ['1'] });
+    const result = initialGridState(parseGridState('search=abc', COLUMNS), parseGridState('filters[aktywny][values][0]=0', COLUMNS), { aktywny: ['1'] });
     assert.equal(result.from, 'url');
     assert.deepEqual(result.state, { searchQuery: 'abc' });
 });
 
 test('saved state wins over the default filters, even when it is empty', () => {
-    const saved = parseGridState('q=jmd&sort=saldo:desc', COLUMNS);
+    const saved = parseGridState('search=jmd&sort=saldo:desc', COLUMNS);
     assert.deepEqual(initialGridState({}, saved, { aktywny: ['1'] }), {
         from: 'saved', state: { searchQuery: 'jmd', sort: { key: 'saldo', dir: 'desc' } },
     });

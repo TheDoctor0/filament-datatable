@@ -14,6 +14,7 @@ return [
     'select_all' => '(Zaznacz wszystko)',
     'select_search_results' => '(Zaznacz wyniki wyszukiwania)',
     'without' => 'bez',
+    'empty_value' => '(puste)',
     'search_options' => 'Szukaj…',
     'options_partial' => 'Lista pokazuje tylko część wartości. Szukanie obejmuje wszystkie.',
     'options_more' => 'Pasuje więcej wartości. Zastosuj obejmie tylko pokazane, dopisz tekst, aby zawęzić.',

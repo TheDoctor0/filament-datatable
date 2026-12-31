@@ -6,6 +6,7 @@
         'exportFailed' => __('filament-datatable::datagrid.export_failed'),
         'sessionExpired' => __('filament-datatable::datagrid.session_expired'),
         'without' => __('filament-datatable::datagrid.without'),
+        'empty' => __('filament-datatable::datagrid.empty_value'),
     ];
 @endphp
 

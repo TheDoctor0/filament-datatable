@@ -14,6 +14,7 @@ return [
     'select_all' => '(Select all)',
     'select_search_results' => '(Select search results)',
     'without' => 'without',
+    'empty_value' => '(empty)',
     'search_options' => 'Search…',
     'options_partial' => 'The list shows only some of the values. The search covers all of them.',
     'options_more' => 'More values match. Apply takes only the ones shown, type more to narrow them down.',

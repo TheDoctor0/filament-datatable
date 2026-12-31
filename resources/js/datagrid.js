@@ -364,9 +364,10 @@ export function clampColumnWidth(width) {
     return Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Number(width) || 0)));
 }
 
-/** "a, b +3" — the first `limit` items and a count of the rest. */
-function shortList(items, limit = 2) {
-    return items.length <= limit ? items.join(', ') : `${items.slice(0, limit).join(', ')} +${items.length - limit}`;
+/** "a, b +3" — the first `limit` items by name and a count of the rest. */
+function shortList(items, name, limit = 2) {
+    const shown = items.slice(0, limit).map((item) => name(item)).join(', ');
+    return items.length <= limit ? shown : `${shown} +${items.length - limit}`;
 }
 
 /** "from–to" / "≥ from" / "≤ to" for a range, '' when both bounds are empty. */
@@ -380,19 +381,18 @@ function rangeText(from, to) {
 }
 
 /**
- * Short human text of an active filter value, for the active-filter chips. `words.without` prefixes a select filter
- * that hides values ("without EURO").
+ * Short human text of an active filter value, for the active-filter chips. `without` prefixes a select filter that
+ * hides values ("without EURO"), `label` names one value of a select filter.
  */
-export function describeFilterValue(column, value, locale = DEFAULT_LOCALE, words = { without: 'without' }) {
+export function describeFilterValue(column, value, locale = DEFAULT_LOCALE, { without = 'without', label = (item) => valueLabel(column, item) } = {}) {
     if (isEmptyFilterValue(value)) return '';
     const kind = column.filter;
     if (kind === 'select') {
-        const label = (item) => String(valueLabel(column, item) ?? item);
-        return Array.isArray(value) ? shortList(value.map(label)) : `${words.without} ${shortList(value.not.map(label))}`;
+        return Array.isArray(value) ? shortList(value, label) : `${without} ${shortList(value.not, label)}`;
     }
     if (kind === 'num') {
         const parts = [];
-        if (Array.isArray(value.in) && value.in.length) parts.push(shortList(value.in.map((item) => formatNumber(item, locale))));
+        if (Array.isArray(value.in) && value.in.length) parts.push(shortList(value.in, (item) => formatNumber(item, locale)));
         const range = rangeText(value.min, value.max);
         if (range) parts.push(range);
         return parts.join(' · ');
@@ -888,6 +888,9 @@ export function makeRowSource(config) {
  * Grid state in the URL (search, column filters, sort)                *
  * ------------------------------------------------------------------ */
 
+/** Value of the „(empty)” choice in select filters, the one Filament's relationship filters have. */
+export const EMPTY_FILTER_VALUE = '__empty';
+
 const isText = (value) => typeof value === 'string' || typeof value === 'number';
 
 /** Validates one filter value against its column's filter kind; returns the cleaned value or null. */
@@ -919,64 +922,131 @@ export function cleanFilterValue(kind, value) {
     return Object.keys(range).length > 0 ? range : null;
 }
 
+/** A filter value as the parts it has in the address, named as in Filament's own filters. */
+function filterParts(value) {
+    if (Array.isArray(value)) return { values: value };
+    if (typeof value !== 'object') return { value };
+    const { in: values, ...parts } = value;
+    return values ? { ...parts, values } : parts;
+}
+
+/** The parts from the address as a filter value of this kind (see rowPassesColumnFilter). */
+function filterFromParts(kind, { value, values, ...parts }) {
+    if (kind === 'text') return value;
+    if (kind === 'select') return parts.not ? parts : values;
+    return values ? { ...parts, in: values } : parts;
+}
+
+/** `filters[status][values][0]=open` → `{status: {values: ['open']}}`, null when the address has no filters. */
+function readFilterParts(params, name) {
+    const filters = Object.create(null);
+    for (const [param, value] of params) {
+        if (!param.startsWith(name + '[') || !param.endsWith(']')) continue;
+        const [key, part, index] = param.slice(name.length + 1, -1).split('][');
+        const parts = filters[key] || (filters[key] = Object.create(null));
+        if (index === undefined) parts[part] = value;
+        else if (Array.isArray(parts[part])) parts[part].push(value);
+        else parts[part] = [value];
+    }
+    return Object.keys(filters).length > 0 ? filters : null;
+}
+
+/** Filters as JSON in `f`: links and remembered states from before version 1.12, where the empty choice was `__EMPTY__`. */
+function readLegacyFilters(json, emptyValue) {
+    try {
+        const filters = JSON.parse(json, (key, value) => (value === '__EMPTY__' ? emptyValue : value));
+        return filters && typeof filters === 'object' && !Array.isArray(filters) ? filters : null;
+    } catch (error) {
+        return null; // malformed link
+    }
+}
+
+/** The grid's own params; `q` and `f` are the search and the filters before version 1.12. */
+function isGridParam(param, prefix) {
+    return ['search', 'sort', 'q', 'f'].some((name) => param === prefix + name) || param.startsWith(prefix + 'filters[');
+}
+
 /**
- * Reads `{prefix}q`, `{prefix}sort` (key:asc|desc) and `{prefix}f` (JSON filters) from a query
- * string. Unknown columns, columns without a filter and wrongly shaped values are dropped, so
- * stale or hand-edited links never break the grid. Only the keys present in the URL are returned.
+ * Reads what serializeGridState wrote, and the links and remembered states of older versions. Unknown columns, columns
+ * without a filter and wrongly shaped values are dropped, so stale or hand-edited links never break the grid. Only the
+ * keys present in the URL are returned.
  */
-export function parseGridState(params, columnsByKey, prefix = '') {
-    const search = typeof params === 'string' ? new URLSearchParams(params) : params;
+export function parseGridState(params, columnsByKey, prefix = '', emptyValue = EMPTY_FILTER_VALUE) {
+    const address = typeof params === 'string' ? new URLSearchParams(params) : params;
     const state = {};
 
-    if (search.has(prefix + 'q')) state.searchQuery = search.get(prefix + 'q') || '';
+    const searchQuery = address.get(prefix + 'search') ?? address.get(prefix + 'q');
+    if (searchQuery !== null) state.searchQuery = searchQuery;
 
-    const sort = search.get(prefix + 'sort');
+    const sort = address.get(prefix + 'sort');
     if (sort) {
         const [key, dir] = sort.split(':');
         if (columnsByKey[key] && (dir === 'asc' || dir === 'desc')) state.sort = { key, dir };
     }
 
-    const filters = search.get(prefix + 'f');
+    const parts = readFilterParts(address, prefix + 'filters');
+    const filters = parts || readLegacyFilters(address.get(prefix + 'f'), emptyValue);
     if (filters) {
-        let parsed = null;
-        try { parsed = JSON.parse(filters); } catch (error) { /* malformed link */ }
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            const clean = {};
-            for (const key in parsed) {
-                const column = columnsByKey[key];
-                if (!column || !column.filter) continue;
-                const value = cleanFilterValue(column.filter, parsed[key]);
-                if (value != null) clean[key] = value;
-            }
-            state.columnFilters = clean;
+        state.columnFilters = {};
+        for (const key in filters) {
+            const column = columnsByKey[key];
+            if (!column || !column.filter) continue;
+            const value = cleanFilterValue(column.filter, parts ? filterFromParts(column.filter, parts[key]) : filters[key]);
+            if (value != null) state.columnFilters[key] = value;
         }
     }
     return state;
 }
 
 /**
- * Writes the grid state into `params` (a URLSearchParams, mutated and returned). Empty values
- * and a sort equal to `defaultSort` are removed so the default view keeps a clean URL.
+ * Writes the grid state into `params` (a URLSearchParams, mutated and returned) as Filament's tables do: `search`,
+ * `sort=column:asc|desc` and `filters[column][...]`. Empty values and a sort equal to `defaultSort` are left out so the
+ * default view keeps a clean URL.
  */
 export function serializeGridState(params, { searchQuery, columnFilters, sort }, defaultSort = null, prefix = '') {
-    if (searchQuery) params.set(prefix + 'q', searchQuery);
-    else params.delete(prefix + 'q');
+    for (const param of [...params.keys()]) {
+        if (isGridParam(param, prefix)) params.delete(param);
+    }
+    if (searchQuery) params.set(prefix + 'search', searchQuery);
 
     const isDefault = !sort || !sort.key
         || (defaultSort && defaultSort.key === sort.key && (defaultSort.dir || 'asc') === sort.dir);
-    if (isDefault) params.delete(prefix + 'sort');
-    else params.set(prefix + 'sort', `${sort.key}:${sort.dir}`);
+    if (!isDefault) params.set(prefix + 'sort', `${sort.key}:${sort.dir}`);
 
-    const active = {};
     for (const key in columnFilters || {}) {
-        const value = columnFilters[key];
-        if (isEmptyFilterValue(value)) continue;
-        active[key] = value;
+        if (isEmptyFilterValue(columnFilters[key])) continue;
+        const parts = filterParts(columnFilters[key]);
+        for (const part in parts) {
+            const param = `${prefix}filters[${key}][${part}]`;
+            if (Array.isArray(parts[part])) parts[part].forEach((item, index) => params.set(`${param}[${index}]`, item));
+            else if (!isEmptyFilterValue(parts[part])) params.set(param, parts[part]);
+        }
     }
-    if (Object.keys(active).length > 0) params.set(prefix + 'f', JSON.stringify(active));
-    else params.delete(prefix + 'f');
-
     return params;
+}
+
+const READABLE_CODES = { '%5B': '[', '%5D': ']', '%3A': ':', '%2C': ',', '%2F': '/' };
+
+/** Query string without the escapes a query does not need: `filters[status][value]`, not `filters%5Bstatus%5D%5Bvalue%5D`. */
+export function readableQuery(params) {
+    return params.toString().replace(/%(?:5B|5D|3A|2C|2F)/g, (code) => READABLE_CODES[code]);
+}
+
+/** Longest path with query that nginx and Apache accept, less a margin; a longer one ends with „414 URI Too Long”. */
+export const MAX_ADDRESS_LENGTH = 8000;
+
+/**
+ * The page address with the grid state. A state too long for a web server (hundreds of picked values) is left out: a
+ * reload then restores it from the remembered state.
+ */
+export function addressWithState(href, state, defaultSort = null, prefix = '') {
+    const url = new URL(href);
+    const params = new URLSearchParams(url.search);
+    url.search = readableQuery(serializeGridState(params, state, defaultSort, prefix));
+    if (url.pathname.length + url.search.length > MAX_ADDRESS_LENGTH) {
+        url.search = readableQuery(serializeGridState(params, {}, null, prefix));
+    }
+    return url.href;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1187,6 +1257,7 @@ export default function datagrid(config) {
         get actionsColumnWidth() { return this.userWidths[ACTIONS_KEY] || this.actionsAutoWidth; },
         rowHighlight: config.rowHighlight || null,   // {field, class?} — truthy row[field] adds the class
         locale: config.locale || DEFAULT_LOCALE,
+        emptyValue: config.emptyFilterValue ?? EMPTY_FILTER_VALUE,
         // Akcje masowe = akcje Filamenta montowane z paska zaznaczenia (modal/formularz po stronie app).
         bulkActions: config.bulkActions || [],   // [{name,label,icon?,color?}]
         bulkExport: config.bulkExport || [],     // ['xlsx','csv'] — built-in "export selected" buttons on the bulk bar
@@ -1197,7 +1268,7 @@ export default function datagrid(config) {
         _serverOptions: {},       // field → distinct values (tryb serwerowy)
         _partialOptions: {},      // field → true when the backend sent only the first of many values (`more: true`)
         _foundOptions: null,      // server search in such a list: {field, text, values, more}
-        _optionLabels: {},        // field → {value: label} of options found by a server search and maybe checked
+        _optionLabels: {},        // field → {value: label} of the options the backend sent, for the chips and partial lists
         _optionSearchTimer: null,
         tree: config.tree || null,   // {column, childrenUrl, indent?}
         treeRevision: 0,          // bumped on expand/collapse so tree-dependent bindings re-evaluate
@@ -1217,6 +1288,7 @@ export default function datagrid(config) {
             this.hydrated = true;
             this.restoreColumnLayout();
             this.restoreGridState();
+            this.loadChipLabels();
             this.fitHeight();
             this.watchHeight();
             this.recomputePoolSize();
@@ -1476,15 +1548,16 @@ export default function datagrid(config) {
 
         /** Start from the URL state, else the remembered state, else `defaultFilters` (see initialGridState). */
         restoreGridState() {
-            const urlState = this.urlPrefix === null ? {} : parseGridState(window.location.search, this.columnsByKey, this.urlPrefix);
+            const urlState = this.urlPrefix === null ? {}
+                : parseGridState(window.location.search, this.columnsByKey, this.urlPrefix, this.emptyValue);
             let savedState = null;
             if (this.stateKey) {
                 try {
                     const saved = localStorage.getItem(this.stateKey);
-                    if (saved !== null) savedState = parseGridState(saved, this.columnsByKey);
+                    if (saved !== null) savedState = parseGridState(saved, this.columnsByKey, '', this.emptyValue);
                 } catch (error) { /* storage unavailable */ }
             }
-            const { state } = initialGridState(urlState, savedState, cleanDefaultFilters(this.config.defaultFilters, this.columnsByKey));
+            const { from, state } = initialGridState(urlState, savedState, cleanDefaultFilters(this.config.defaultFilters, this.columnsByKey));
             if (state.searchQuery !== undefined) this.searchQuery = state.searchQuery;
             if (state.sort) this.sort = state.sort;
             if (state.columnFilters) this.columnFilters = state.columnFilters;
@@ -1494,6 +1567,7 @@ export default function datagrid(config) {
                     if (shared !== undefined) this.searchQuery = shared;
                 } catch (error) { /* storage unavailable */ }
             }
+            if (from === 'url') this.persistUrlState();   // links of older versions and escaped brackets
         },
         /** Remember search, filters and sort for this grid (an empty state too, so removed defaults stay removed). */
         persistSavedState() {
@@ -1513,13 +1587,12 @@ export default function datagrid(config) {
         persistUrlState() {
             if (this.urlPrefix === null) return;
             try {
-                const url = new URL(window.location.href);
-                serializeGridState(url.searchParams, {
+                const address = addressWithState(window.location.href, {
                     searchQuery: this.searchQuery,
                     columnFilters: this.columnFilters,
                     sort: this.sort,
                 }, this.config.sort || null, this.urlPrefix);
-                if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+                if (address !== window.location.href) window.history.replaceState(window.history.state, '', address);
             } catch (error) { /* history unavailable */ }
         },
 
@@ -2051,7 +2124,22 @@ export default function datagrid(config) {
                 .then((data) => {
                     this._partialOptions = { ...this._partialOptions, [field]: data.more === true };
                     this._serverOptions = { ...this._serverOptions, [field]: data.values || [] };
+                    this.keepOptionLabels(this.columnsByKey[field], data.values || []);
                 });
+        },
+        /** A filter from the URL or from the last visit: its chip needs the option list to name the chosen values. */
+        loadChipLabels() {
+            if (!this.config.server || !this.config.filterChips) return;
+            for (const key of this.activeFilterKeys()) {
+                const column = this.columnsByKey[key];
+                if (column.filter !== 'select') continue;
+                const { in: shown, not: hidden } = selectDraft(this.columnFilters[key]);
+                if ((shown || hidden).some((value) => valueLabel(column, value) === value)) this.fetchServerOptions(key);
+            }
+        },
+        keepOptionLabels(column, items) {
+            const options = items.map((item) => this.toOption(column, item));
+            this._optionLabels[column.k] = { ...this._optionLabels[column.k], ...Object.fromEntries(options.map((option) => [option.value, option.label])) };
         },
         /** The option search asks the backend, because the browser has only the first of many values. */
         searchesOnServer(column) {
@@ -2066,9 +2154,8 @@ export default function datagrid(config) {
                 .then((data) => {
                     if (!this.filterColumn || this.filterColumn.k !== column.k || this.filterOptionSearch !== text) return;
                     this._foundOptions = { field: column.k, text, values: data.values || [], more: data.more === true };
-                    const found = this.filterOptions(column);
-                    this._optionLabels[column.k] = { ...this._optionLabels[column.k], ...Object.fromEntries(found.map((option) => [option.value, option.label])) };
-                    this.searchPicks = found.map((option) => option.value);
+                    this.keepOptionLabels(column, this._foundOptions.values);
+                    this.searchPicks = this.filterOptions(column).map((option) => option.value);
                 });
         },
         /** The answer for the typed text, null while it is on its way. */
@@ -2099,30 +2186,34 @@ export default function datagrid(config) {
             return this._distinctCache[field];
         },
         filterOptions(column) {
-            const numeric = column.filter === 'num';
-            const label = (value) => (numeric ? formatNumber(value, this.locale) : valueLabel(column, value));
-            // Backend może zwrócić skalary lub obiekty {value,label} (np. sentinel „(puste)").
-            const options = this.distinctFor(column.k).map((item) => (item && typeof item === 'object')
-                ? { value: String(item.value), label: item.label ?? label(item.value) }
-                : { value: String(item), label: label(item) });
-            // As in Excel, „(puste)” closes a select list.
-            const emptyValue = this.config.emptyFilterValue ?? '__EMPTY__';
+            const options = this.distinctFor(column.k).map((item) => this.toOption(column, item));
             if (column.filter !== 'select') return options;
+            const all = [...this.chosenElsewhere(column, options), ...options];
+            // „(empty)” opens the list, wherever the backend put it.
             return [
-                ...this.chosenElsewhere(column, options),
-                ...options.filter((option) => option.value !== emptyValue),
-                ...options.filter((option) => option.value === emptyValue),
+                ...all.filter((option) => option.value === this.emptyValue),
+                ...all.filter((option) => option.value !== this.emptyValue),
             ];
+        },
+        /** The backend sends an option as a scalar or as {value, label}. */
+        toOption(column, item) {
+            const { value, label } = item && typeof item === 'object' ? item : { value: item };
+            return { value: String(value), label: label ?? this.optionLabel(column, String(value)) };
+        },
+        /** What a filter calls a value: as in the option list, else as in the cells. The empty one always has a name. */
+        optionLabel(column, value) {
+            if (column.filter === 'num') return formatNumber(value, this.locale);
+            const label = (this._optionLabels[column.k] || {})[value] ?? valueLabel(column, value);
+            return label === this.emptyValue ? (this.config.i18n || {}).empty || '(empty)' : label;
         },
         /** Values of the filter that a partial list does not have: without them nobody could see or uncheck them. */
         chosenElsewhere(column, options) {
             if (!this._partialOptions[column.k] || this.searchesOnServer(column)) return [];
             const draft = selectDraft(this.filterDraft[column.k]);
             const listed = new Set(options.map((option) => option.value));
-            const labels = this._optionLabels[column.k] || {};
             return (draft.in || draft.not)
                 .filter((value) => !listed.has(value))
-                .map((value) => ({ value, label: labels[value] ?? valueLabel(column, value) }));
+                .map((value) => ({ value, label: this.optionLabel(column, value) }));
         },
         /** Values of the open select filter's options that match the option search. */
         visibleFilterValues(column) {
@@ -2261,7 +2352,11 @@ export default function datagrid(config) {
         filterChips() {
             return this.activeFilterKeys().map((key) => {
                 const column = this.columnsByKey[key] || { k: key, t: key };
-                return { key, label: column.t, text: describeFilterValue(column, this.columnFilters[key], this.locale, { without: (this.config.i18n || {}).without || 'without' }) };
+                const text = describeFilterValue(column, this.columnFilters[key], this.locale, {
+                    without: (this.config.i18n || {}).without,
+                    label: (value) => this.optionLabel(column, value),
+                });
+                return { key, label: column.t, text };
             });
         },
         clearSearch() {

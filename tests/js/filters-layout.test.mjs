@@ -51,7 +51,7 @@ test('URL state keeps num pick-lists and drops junk in them', () => {
     const params = serializeGridState(new URLSearchParams(), {
         searchQuery: '', sort: {}, columnFilters: { core: { in: [] }, other: { in: ['1'] } },
     });
-    assert.equal(params.get('f'), JSON.stringify({ other: { in: ['1'] } }));
+    assert.deepEqual([...params], [['filters[other][values][0]', '1']]);
 });
 
 test('numeric distinct values sort as numbers', () => {
@@ -69,6 +69,7 @@ test('chip text describes each filter kind', () => {
     assert.equal(describeFilterValue({ k: 'd', filter: 'date' }, { do: '2026-01-31' }), '≤ 2026-01-31');
     assert.equal(describeFilterValue({ k: 'n', filter: 'text' }, 'abc'), '“abc”');
     assert.equal(describeFilterValue(core, { in: [] }), '');
+    assert.equal(describeFilterValue(brand, { not: ['V', 'X', 'Y'] }, 'pl-PL', { without: 'bez', label: (value) => `<${value}>` }), 'bez <V>, <X> +1');
 });
 
 test('user column widths are clamped', () => {
